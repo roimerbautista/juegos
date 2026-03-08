@@ -68,6 +68,15 @@ export default function RoomPage() {
     }
   }, [router]);
 
+  // Escuchar cambios en el juego actual y redirigir a todos los jugadores
+  useEffect(() => {
+    if (room?.current_game && room.current_game !== selectedGame) {
+      setSelectedGame(room.current_game as GameType);
+      // Redirigir a todos los jugadores al juego (no solo el host)
+      router.push(`/room/${room.code}/${room.current_game}`);
+    }
+  }, [room?.current_game, room?.code, router, selectedGame]);
+
   const isHost = currentPlayer && room && currentPlayer.id === room.host_id;
 
   const copyRoomCode = async () => {
