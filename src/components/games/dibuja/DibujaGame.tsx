@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { Scoreboard } from '@/components/shared';
+import { Scoreboard, GameHeader } from '@/components/shared';
 import { useRoom, useGameState } from '@/hooks';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
@@ -36,6 +36,7 @@ export default function DibujaGame() {
   const roomCode = params.code as string;
 
   const { room, players } = useRoom(roomCode);
+  const { gameState } = useGameState(room?.id || null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const [currentPlayer, setCurrentPlayer] = useState<any>(null);
@@ -77,6 +78,13 @@ export default function DibujaGame() {
       setIsHost(currentPlayer.id === room.host_id);
     }
   }, [room, currentPlayer]);
+
+  // Redirigir al lobby si el estado de la sala cambia a 'waiting' (juego terminado)
+  useEffect(() => {
+    if (room?.status === 'waiting' && room?.current_game === null) {
+      router.push(`/room/${roomCode}`);
+    }
+  }, [room?.status, room?.current_game, roomCode, router]);
 
   const currentDrawer = players[currentDrawerIndex];
   const isDrawing_player = currentPlayer?.id === currentDrawer?.id;
@@ -194,20 +202,37 @@ export default function DibujaGame() {
     setWidth(3);
   };
 
+  if (!currentPlayer || !room) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 flex items-center justify-center">
+        <div className="w-12 h-12 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin"></div>
+      </div>
+    );
+  }
+
   if (phase === 'finished') {
     return (
       <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 flex items-center justify-center p-4">
         <motion.div className="text-center" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
           <h2 className="text-3xl font-bold text-cyan-400 mb-4">¡Fin del Juego!</h2>
           <Scoreboard players={players} />
-          <motion.button
-            onClick={() => router.push(`/room/${roomCode}`)}
-            className="mt-6 px-6 py-3 bg-cyan-500 text-white rounded-lg hover:bg-cyan-600"
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-          >
-            Volver al Lobby
-          </motion.button>
+          {isHost ? (
+            <motion.button
+              onClick={async () => {
+                await (supabase.from('rooms') as any)
+                  .update({ status: 'waiting', current_game: null })
+                  .eq('id', room!.id);
+                await supabase.from('game_state').delete().eq('room_id', room!.id);
+              }}
+              className="mt-6 px-6 py-3 bg-cyan-500 text-white rounded-lg hover:bg-cyan-600 font-bold"
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+            >
+              Terminar y Volver al Lobby
+            </motion.button>
+          ) : (
+            <p className="mt-6 text-gray-400 font-medium animate-pulse">Esperando al anfitrión para volver al lobby...</p>
+          )}
         </motion.div>
       </div>
     );
@@ -217,17 +242,13 @@ export default function DibujaGame() {
     <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 p-4">
       <div className="max-w-6xl mx-auto">
         {/* Header */}
-        <motion.div
-          className="flex justify-between items-center mb-8"
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-        >
-          <div>
-            <h1 className="text-3xl font-black text-cyan-400">🎨 Dibuja y Adivina</h1>
-            <p className="text-gray-400">Dibujante: {currentDrawer?.nickname}</p>
-          </div>
-          <Scoreboard players={players} />
-        </motion.div>
+        <GameHeader 
+          title="🎨 Dibuja y Adivina" 
+          subtitle={`Dibujante: ${currentDrawer?.nickname}`}
+          roomCode={roomCode}
+          isHost={isHost}
+          roomId={room?.id || ''}
+        />
 
         {phase === 'select' && isHost && (
           <motion.div

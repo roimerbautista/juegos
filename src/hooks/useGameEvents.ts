@@ -14,6 +14,8 @@ export function useGameEvents(roomId: string | null, onEvent?: (event: GameEvent
       return;
     }
 
+    let eventsChannel: ReturnType<typeof supabase.channel> | null = null;
+
     const fetchEvents = async () => {
       try {
         const { data, error } = await supabase
@@ -25,9 +27,9 @@ export function useGameEvents(roomId: string | null, onEvent?: (event: GameEvent
         if (error) throw error;
         setEvents(data || []);
 
-        // Subscribe to realtime updates
-        const eventsChannel = supabase
-          .channel(`game_events:${roomId}`)
+        // Subscribe to realtime updates with a globally unique channel name
+        eventsChannel = supabase
+          .channel(`game_events_${roomId}_${Math.random().toString(36).substring(7)}`)
           .on(
             'postgres_changes',
             {
@@ -38,16 +40,16 @@ export function useGameEvents(roomId: string | null, onEvent?: (event: GameEvent
             },
             (payload) => {
               const newEvent = payload.new as GameEvent;
-              setEvents((prev) => [...prev, newEvent]);
+              setEvents((prev) => {
+                if (prev.find(e => e.id === newEvent.id)) return prev;
+                return [...prev, newEvent];
+              });
               onEvent?.(newEvent);
             }
-          )
-          .subscribe();
-
+          );
+          
+        eventsChannel.subscribe();
         setLoading(false);
-        return () => {
-          eventsChannel.unsubscribe();
-        };
       } catch (err) {
         console.error('Error fetching game events:', err);
         setLoading(false);
@@ -55,7 +57,14 @@ export function useGameEvents(roomId: string | null, onEvent?: (event: GameEvent
     };
 
     fetchEvents();
+
+    return () => {
+      if (eventsChannel) {
+        supabase.removeChannel(eventsChannel);
+      }
+    };
   }, [roomId, onEvent]);
+
 
   return { events, loading };
 }

@@ -7,3 +7,4 @@ export { default as Leaderboard } from './Leaderboard';
 export { default as Achievements } from './Achievements';
 export { default as VictoryAnimation } from './VictoryAnimation';
 export { default as NotificationCenter } from './NotificationCenter';
+export { GameHeader } from './GameHeader';

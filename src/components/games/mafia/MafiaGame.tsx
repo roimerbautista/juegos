@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { Scoreboard } from '@/components/shared';
+import { Scoreboard, GameHeader } from '@/components/shared';
 import { useRoom, useGameState } from '@/hooks';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
@@ -60,6 +60,13 @@ export default function MafiaGame() {
       }
     }
   }, [room, currentPlayer, isHost]);
+
+  // Redirigir al lobby si el estado de la sala cambia a 'waiting' (juego terminado)
+  useEffect(() => {
+    if (room?.status === 'waiting' && room?.current_game === null) {
+      router.push(`/room/${roomCode}`);
+    }
+  }, [room?.status, room?.current_game, roomCode, router]);
 
   const assignRoles = async () => {
     if (!room) return;
@@ -141,26 +148,44 @@ export default function MafiaGame() {
     }
   };
 
+  if (!currentPlayer || !room) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 flex items-center justify-center">
+        <div className="w-12 h-12 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin"></div>
+      </div>
+    );
+  }
+
   const aliveCount = players.length - eliminated.length;
   const mafiaEliminated = eliminated.filter((id) => roles[id] === 'mafia').length;
   const allMafiaEliminated = mafiaEliminated === 2;
-  const allCitizensEliminated = roles && Object.entries(roles).filter(([id, role]) => role !== 'mafia' && !eliminated.includes(id)).length === 0;
+  const isGameStarted = Object.keys(roles).length > 0;
+  const allCitizensEliminated = isGameStarted && Object.entries(roles).filter(([id, role]) => role !== 'mafia' && !eliminated.includes(id)).length === 0;
 
-  if (allMafiaEliminated || allCitizensEliminated) {
+  if (isGameStarted && (allMafiaEliminated || allCitizensEliminated)) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 flex items-center justify-center p-4">
         <motion.div className="text-center" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
           <h2 className="text-3xl font-bold text-cyan-400 mb-4">¡Juego Terminado!</h2>
           <p className="text-xl mb-6">{allMafiaEliminated ? '🏆 ¡El pueblo gana!' : '🕵️ ¡La mafia gana!'}</p>
           <Scoreboard players={players} />
-          <motion.button
-            onClick={() => router.push(`/room/${roomCode}`)}
-            className="mt-6 px-6 py-3 bg-cyan-500 text-white rounded-lg hover:bg-cyan-600"
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-          >
-            Volver al Lobby
-          </motion.button>
+          {isHost ? (
+            <motion.button
+              onClick={async () => {
+                await (supabase.from('rooms') as any)
+                  .update({ status: 'waiting', current_game: null })
+                  .eq('id', room!.id);
+                await supabase.from('game_state').delete().eq('room_id', room!.id);
+              }}
+              className="mt-6 px-6 py-3 bg-cyan-500 text-white rounded-lg hover:bg-cyan-600 font-bold"
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+            >
+              Terminar y Volver al Lobby
+            </motion.button>
+          ) : (
+            <p className="mt-6 text-gray-400 font-medium animate-pulse">Esperando al anfitrión para volver al lobby...</p>
+          )}
         </motion.div>
       </div>
     );
@@ -170,19 +195,13 @@ export default function MafiaGame() {
     <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 p-4">
       <div className="max-w-4xl mx-auto">
         {/* Header */}
-        <motion.div
-          className="flex justify-between items-center mb-8"
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-        >
-          <div>
-            <h1 className="text-3xl font-black text-cyan-400">🕵️ Mafia</h1>
-            <p className="text-gray-400">
-              {phase === 'night' ? '🌙 Noche' : '☀️ Día'} - Ronda {round + 1}
-            </p>
-          </div>
-          <Scoreboard players={players} />
-        </motion.div>
+        <GameHeader 
+          title="🕵️ Mafia" 
+          subtitle={`${phase === 'night' ? '🌙 Noche' : '☀️ Día'} - Ronda ${round + 1}`}
+          roomCode={roomCode}
+          isHost={isHost}
+          roomId={room?.id || ''}
+        />
 
         <motion.div
           className={`bg-black/60 border rounded-2xl p-8 ${phase === 'night' ? 'border-purple-500/50' : 'border-yellow-500/30'}`}

@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { Scoreboard } from '@/components/shared';
+import { Scoreboard, VictoryAnimation, GameHeader } from '@/components/shared';
 import { useRoom, useGameState } from '@/hooks';
+import { updateGameStats } from '@/hooks/useAchievements';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
 import { insertGameEvent } from '@/lib/supabase/client';
@@ -35,6 +36,8 @@ export default function HotTakesGame() {
   const [statementIndex, setStatementIndex] = useState(0);
   const [votes, setVotes] = useState<Record<string, boolean>>({});
   const [round, setRound] = useState(0);
+  const [showVictory, setShowVictory] = useState(false);
+  const [gameFinished, setGameFinished] = useState(false);
 
   useEffect(() => {
     const player = localStorage.getItem('currentPlayer');
@@ -61,6 +64,13 @@ export default function HotTakesGame() {
     }
   }, [room, currentPlayer]);
 
+  // Redirigir al lobby si el estado de la sala cambia a 'waiting' (juego terminado)
+  useEffect(() => {
+    if (room?.status === 'waiting' && room?.current_game === null) {
+      router.push(`/room/${roomCode}`);
+    }
+  }, [room?.status, room?.current_game, roomCode, router]);
+
   const currentStatement = HOT_STATEMENTS[statementIndex];
   const agreeCount = Object.values(votes).filter((v) => v).length;
   const disagreeCount = Object.values(votes).filter((v) => !v).length;
@@ -81,32 +91,74 @@ export default function HotTakesGame() {
     }
   };
 
-  const handleNextStatement = () => {
+  const handleNextStatement = async () => {
     if (round < HOT_STATEMENTS.length - 1) {
       setRound((prev) => prev + 1);
       setStatementIndex((prev) => (prev + 1) % HOT_STATEMENTS.length);
       setVotes({});
       setPhase('voting');
     } else {
-      router.push(`/room/${roomCode}`);
+      // Juego terminado - actualizar estadísticas y mostrar victoria
+      if (!gameFinished && currentPlayer) {
+        setGameFinished(true);
+        const totalScore = players.find((p) => p.id === currentPlayer.id)?.score_total || 0;
+        
+        // Calcular posición del jugador
+        const sortedPlayers = [...players].sort((a, b) => (b.score_total || 0) - (a.score_total || 0));
+        const position = sortedPlayers.findIndex((p) => p.id === currentPlayer.id) + 1;
+        
+        // Actualizar stats y logros
+        setTimeout(() => {
+          updateGameStats(currentPlayer.id, position === 1, totalScore, 'hot-takes');
+          setShowVictory(true);
+        }, 500);
+      }
     }
   };
 
+  if (!currentPlayer || !room) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 flex items-center justify-center">
+        <div className="w-12 h-12 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin"></div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 p-4">
+      {/* Victory Animation */}
+      {showVictory && gameFinished && currentPlayer && (
+        <VictoryAnimation
+          playerName={players.find((p) => p.id === currentPlayer.id)?.nickname || 'Jugador'}
+          playerAvatar={players.find((p) => p.id === currentPlayer.id)?.avatar || '😊'}
+          score={players.find((p) => p.id === currentPlayer.id)?.score_total || 0}
+          position={
+            [...players]
+              .sort((a, b) => (b.score_total || 0) - (a.score_total || 0))
+              .findIndex((p) => p.id === currentPlayer.id) + 1
+          }
+          onComplete={async () => {
+            if (isHost && room) {
+              await (supabase.from('rooms') as any)
+                .update({ status: 'waiting', current_game: null })
+                .eq('id', room.id);
+              await supabase.from('game_state').delete().eq('room_id', room.id);
+            }
+          }}
+        />
+      )}
       <div className="max-w-4xl mx-auto">
+        {/* Show main game only if not showing victory */}
+        {!showVictory && (
+        <>
         {/* Header */}
-        <motion.div
-          className="flex justify-between items-center mb-8"
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-        >
-          <div>
-            <h1 className="text-3xl font-black text-cyan-400">Hot Takes</h1>
-            <p className="text-gray-400">Ronda {round + 1}/8</p>
-          </div>
-          <Scoreboard players={players} />
-        </motion.div>
+        <GameHeader 
+          title="Hot Takes" 
+          subtitle={`Ronda ${round + 1}/8`}
+          roomCode={roomCode}
+          isHost={isHost}
+          roomId={room?.id || ''}
+        />
 
         <motion.div
           className="bg-black/60 border border-cyan-500/30 rounded-2xl p-8"
@@ -213,6 +265,8 @@ export default function HotTakesGame() {
             </div>
           )}
         </motion.div>
+        </>
+        )}
       </div>
     </div>
   );

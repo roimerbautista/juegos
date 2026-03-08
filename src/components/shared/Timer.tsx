@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { soundManager } from '@/lib/sounds/soundManager';
 
@@ -13,26 +13,36 @@ interface TimerProps {
 
 export function Timer({ duration, onComplete, onTick, showWarning = true }: TimerProps) {
   const [secondsLeft, setSecondsLeft] = useState(duration);
+  const onTickRef = useRef(onTick);
+  const onCompleteRef = useRef(onComplete);
 
   useEffect(() => {
-    if (secondsLeft <= 0) {
-      onComplete();
-      return;
-    }
+    onTickRef.current = onTick;
+    onCompleteRef.current = onComplete;
+  }, [onTick, onComplete]);
 
+  useEffect(() => {
     const interval = setInterval(() => {
       setSecondsLeft((prev) => {
-        const next = prev - 1;
-        onTick?.(next);
-        if (next <= 3) {
-          soundManager.play('tick', 0.5);
-        }
-        return next;
+        if (prev <= 0) return 0;
+        return prev - 1;
       });
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [secondsLeft, onComplete, onTick]);
+  }, []);
+
+  useEffect(() => {
+    if (secondsLeft < duration && secondsLeft > 0) {
+      onTickRef.current?.(secondsLeft);
+      if (secondsLeft <= 3) {
+        soundManager.play('tick', 0.5);
+      }
+    } else if (secondsLeft === 0) {
+      onTickRef.current?.(0);
+      onCompleteRef.current?.();
+    }
+  }, [secondsLeft, duration]);
 
   const percentage = (secondsLeft / duration) * 100;
   const isWarning = secondsLeft <= 5 && showWarning;

@@ -70,12 +70,17 @@ export default function RoomPage() {
 
   // Escuchar cambios en el juego actual y redirigir a todos los jugadores
   useEffect(() => {
-    if (room?.current_game && room.current_game !== selectedGame) {
-      setSelectedGame(room.current_game as GameType);
-      // Redirigir a todos los jugadores al juego (no solo el host)
-      router.push(`/room/${room.code}/${room.current_game}`);
+    // Cuando el anfitrión inicia un juego, el status cambia a 'playing'
+    if (room?.status === 'playing' && room?.current_game) {
+      if (room.current_game !== selectedGame) {
+        setSelectedGame(room.current_game as GameType);
+        router.push(`/room/${room.code}/${room.current_game}`);
+      }
+    } else if (room?.status === 'waiting' && selectedGame !== null) {
+      // Reset selected game when returning to lobby
+      setSelectedGame(null);
     }
-  }, [room?.current_game, room?.code, router, selectedGame]);
+  }, [room?.status, room?.current_game, room?.code, router, selectedGame]);
 
   const isHost = currentPlayer && room && currentPlayer.id === room.host_id;
 
@@ -175,23 +180,23 @@ export default function RoomPage() {
       <div className="max-w-7xl mx-auto">
         {/* Header */}
         <motion.div
-          className="flex justify-between items-center mb-8"
+          className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4"
           initial={{ opacity: 0, y: -20 }}
           animate={{ opacity: 1, y: 0 }}
         >
           <div>
-            <h1 className="text-4xl font-black bg-gradient-to-r from-cyan-400 through-purple-400 to-pink-400 bg-clip-text text-transparent mb-2">
+            <h1 className="text-4xl font-heading font-black text-gradient mb-2 tracking-tight">
               Friend Zone Games
             </h1>
             <div className="flex items-center gap-4">
-              <div className="flex items-center gap-2 bg-black/40 px-4 py-2 rounded-lg border border-cyan-500/30">
-                <span className="text-cyan-400 font-bold">Código:</span>
-                <span className="text-white font-mono text-lg">{room.code}</span>
+              <div className="flex items-center gap-2 glass-panel px-4 py-2 rounded-xl border border-white/10">
+                <span className="text-primary-400 font-semibold text-sm uppercase tracking-wider">Sala:</span>
+                <span className="text-white font-mono font-bold text-lg tracking-wider bg-white/10 px-2 py-0.5 rounded">{room.code}</span>
                 <button
                   onClick={copyRoomCode}
-                  className="ml-2 p-1 hover:bg-cyan-500/20 rounded transition-colors"
+                  className="ml-2 p-1.5 hover:bg-white/10 rounded-lg transition-colors"
                 >
-                  {copied ? <Check className="w-4 h-4 text-green-400" /> : <Copy className="w-4 h-4 text-cyan-400" />}
+                  {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4 text-primary-400" />}
                 </button>
               </div>
             </div>
@@ -199,7 +204,7 @@ export default function RoomPage() {
 
           <motion.button
             onClick={handleLeaveRoom}
-            className="flex items-center gap-2 px-6 py-3 bg-red-600/20 border border-red-500/30 hover:bg-red-600/40 text-red-300 rounded-lg transition-colors"
+            className="flex items-center gap-2 px-5 py-2.5 bg-rose-500/10 border border-rose-500/20 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 rounded-xl transition-all font-bold shadow-lg shadow-rose-500/5 text-sm uppercase tracking-wider"
             whileHover={{ scale: 1.05 }}
             whileTap={{ scale: 0.95 }}
           >
@@ -211,16 +216,23 @@ export default function RoomPage() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
           {/* Players Section */}
           <motion.div
-            className="lg:col-span-2 bg-black/40 border border-cyan-500/30 rounded-2xl p-6"
+            className="lg:col-span-2 glass-panel rounded-2xl p-6 md:p-8"
             initial={{ opacity: 0, x: -20 }}
             animate={{ opacity: 1, x: 0 }}
           >
-            <div className="flex items-center gap-2 mb-4">
-              <Users className="w-6 h-6 text-purple-400" />
-              <h2 className="text-xl font-bold text-cyan-400">Jugadores ({players.length}/8)</h2>
+            <div className="flex items-center justify-between mb-6">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-primary-500/20 rounded-lg">
+                  <Users className="w-6 h-6 text-primary-400" />
+                </div>
+                <h2 className="text-2xl font-heading font-bold text-text-main">Jugadores</h2>
+              </div>
+              <div className="px-3 py-1 bg-white/5 border border-white/10 rounded-full">
+                <span className="text-sm font-bold text-primary-400">{players.length}/8</span>
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
               {players.map((player) => (
                 <PlayerCard
                   key={player.id}
@@ -234,12 +246,12 @@ export default function RoomPage() {
               {Array.from({ length: 8 - players.length }).map((_, i) => (
                 <motion.div
                   key={`empty-${i}`}
-                  className="p-3 rounded-lg border-2 border-dashed border-purple-500/30 flex items-center justify-center bg-purple-900/10"
+                  className="p-3 rounded-xl border-2 border-dashed border-white/10 flex items-center justify-center bg-white/5 h-full min-h-[140px]"
                   initial={{ opacity: 0.5 }}
-                  animate={{ opacity: 1, scale: [1, 1.02, 1] }}
-                  transition={{ delay: i * 0.1, duration: 2, repeat: Infinity }}
+                  animate={{ opacity: 1 }}
+                  whileHover={{ scale: 1.02, backgroundColor: 'rgba(255,255,255,0.1)' }}
                 >
-                  <span className="text-4xl opacity-30">?</span>
+                  <span className="text-4xl opacity-20 text-text-muted">¿?</span>
                 </motion.div>
               ))}
             </div>
@@ -247,12 +259,17 @@ export default function RoomPage() {
             {/* Host info */}
             {isHost && (
               <motion.div
-                className="mt-6 p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-lg"
+                className="mt-8 p-5 bg-gradient-to-r from-secondary-500/10 to-primary-500/10 border border-secondary-500/20 rounded-xl flex items-center gap-4"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
               >
-                <p className="text-yellow-300 font-bold">👑 Eres el Host</p>
-                <p className="text-sm text-yellow-300/80">Comparte el código {room.code} con tus amigos para que se unan</p>
+                <div className="p-3 bg-secondary-500/20 rounded-full shrink-0">
+                  <span className="text-2xl">👑</span>
+                </div>
+                <div>
+                  <p className="text-text-main font-bold text-lg leading-tight">Eres el Anfitrión</p>
+                  <p className="text-sm text-text-muted mt-1">Comparte el código <span className="text-white font-mono font-bold bg-white/10 px-1.5 py-0.5 rounded">{room.code}</span> con tus amigos para que se unan a la partida.</p>
+                </div>
               </motion.div>
             )}
           </motion.div>
@@ -265,25 +282,38 @@ export default function RoomPage() {
 
         {/* Game Selection */}
         {isHost && players.length >= 2 && (
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
-            <h3 className="text-2xl font-bold text-cyan-400 mb-4">Selecciona un juego para comenzar</h3>
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="mb-12">
+            <h3 className="text-2xl font-heading font-bold text-text-main mb-6 flex items-center gap-3">
+              <span className="w-8 h-1 bg-primary-500 rounded-full"></span>
+              Selecciona un juego
+            </h3>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {GAMES.map((game) => (
                 <motion.button
                   key={game.id}
                   onClick={() => handleStartGame(game.id)}
-                  className="p-4 bg-black/40 border border-pink-500/30 hover:border-pink-500/60 rounded-xl transition-all group hover:bg-black/60"
-                  whileHover={{ scale: 1.05, y: -5 }}
-                  whileTap={{ scale: 0.95 }}
+                  className="p-6 glass-panel rounded-2xl transition-all group hover:border-primary-500/50 hover:shadow-[0_8px_32px_rgba(14,165,233,0.15)] hover:bg-white/10 flex flex-col items-start h-full text-left relative overflow-hidden"
+                  whileHover={{ scale: 1.02, y: -4 }}
+                  whileTap={{ scale: 0.98 }}
                 >
-                  <div className="text-5xl mb-3">{game.emoji}</div>
-                  <h4 className="font-bold text-cyan-400 mb-2 text-left">{game.name}</h4>
-                  <p className="text-sm text-gray-400 text-left group-hover:text-gray-300 transition-colors">{game.description}</p>
+                  <div className="absolute -right-6 -top-6 text-9xl opacity-[0.03] group-hover:opacity-10 group-hover:rotate-12 transition-all duration-500">
+                    {game.emoji}
+                  </div>
+                  
+                  <div className="text-4xl mb-4 bg-white/5 w-16 h-16 rounded-2xl flex items-center justify-center border border-white/10 group-hover:scale-110 group-hover:rotate-6 transition-all shadow-inner">
+                    {game.emoji}
+                  </div>
+                  <h4 className="font-heading font-bold text-xl text-text-main mb-2 group-hover:text-primary-400 transition-colors">{game.name}</h4>
+                  <p className="text-sm text-text-muted group-hover:text-gray-300 transition-colors flex-1">{game.description}</p>
 
-                  <div className="mt-4 flex items-center justify-end gap-2 text-pink-400 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <Play className="w-4 h-4" />
-                    <span className="text-sm">Jugar</span>
+                  <div className="mt-6 flex items-center justify-between w-full">
+                    <span className="text-xs uppercase tracking-widest font-bold text-transparent bg-clip-text bg-gradient-to-r from-primary-400 to-secondary-400 opacity-0 group-hover:opacity-100 transition-opacity -translate-x-4 group-hover:translate-x-0 duration-300">
+                      Iniciar Partida
+                    </span>
+                    <div className="w-10 h-10 rounded-full bg-primary-500 text-white flex items-center justify-center ml-auto opacity-0 group-hover:opacity-100 transition-all scale-50 group-hover:scale-100 shadow-lg shadow-primary-500/30">
+                      <Play className="w-4 h-4 ml-1" />
+                    </div>
                   </div>
                 </motion.button>
               ))}

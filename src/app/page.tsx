@@ -14,7 +14,7 @@ export default function LobbyPage() {
   const router = useRouter();
   const [tab, setTab] = useState<TabType>('create');
   const [nickname, setNickname] = useState('');
-  const [avatar, setAvatar] = useState('😀');
+  const [avatar, setAvatar] = useState('');
   const [roomCode, setRoomCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -32,6 +32,7 @@ export default function LobbyPage() {
 
     try {
       const playerId = generatePlayerId();
+      const finalAvatar = avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${nickname}`;
 
       // Store player info in localStorage for this session
       localStorage.setItem(
@@ -39,7 +40,7 @@ export default function LobbyPage() {
         JSON.stringify({
           id: playerId,
           nickname,
-          avatar,
+          avatar: finalAvatar,
         })
       );
 
@@ -48,7 +49,7 @@ export default function LobbyPage() {
       soundManager.play('welcome');
 
       // Add player to room
-      await joinRoom(room.code, playerId, nickname, avatar);
+      await joinRoom(room.code, playerId, nickname, finalAvatar);
 
       router.push(`/room/${room.code}`);
     } catch (err) {
@@ -73,6 +74,7 @@ export default function LobbyPage() {
 
     try {
       const playerId = generatePlayerId();
+      const finalAvatar = avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${nickname}`;
 
       // Store player info in localStorage
       localStorage.setItem(
@@ -80,12 +82,12 @@ export default function LobbyPage() {
         JSON.stringify({
           id: playerId,
           nickname,
-          avatar,
+          avatar: finalAvatar,
         })
       );
 
       // Join room
-      const { room } = await joinRoom(roomCode.toUpperCase(), playerId, nickname, avatar);
+      const { room } = await joinRoom(roomCode.toUpperCase(), playerId, nickname, finalAvatar);
       soundManager.play('welcome');
 
       router.push(`/room/${room.code}`);

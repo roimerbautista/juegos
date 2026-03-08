@@ -15,6 +15,8 @@ export function useGameState(roomId: string | null) {
       return;
     }
 
+    let gameStateChannel: ReturnType<typeof supabase.channel> | null = null;
+
     const fetchGameState = async () => {
       try {
         const { data, error: fetchError } = await supabase
@@ -32,9 +34,9 @@ export function useGameState(roomId: string | null) {
 
         setGameState(data || null);
 
-        // Subscribe to realtime updates
-        const gameStateChannel = supabase
-          .channel(`game_state:${roomId}`)
+        // Subscribe to realtime updates with a globally unique channel name
+        gameStateChannel = supabase
+          .channel(`game_state_${roomId}_${Math.random().toString(36).substring(7)}`)
           .on(
             'postgres_changes',
             {
@@ -46,13 +48,10 @@ export function useGameState(roomId: string | null) {
             (payload) => {
               setGameState(payload.new as GameState);
             }
-          )
-          .subscribe();
-
+          );
+          
+        gameStateChannel.subscribe();
         setLoading(false);
-        return () => {
-          gameStateChannel.unsubscribe();
-        };
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Error loading game state');
         setLoading(false);
@@ -60,7 +59,14 @@ export function useGameState(roomId: string | null) {
     };
 
     fetchGameState();
+
+    return () => {
+      if (gameStateChannel) {
+        supabase.removeChannel(gameStateChannel);
+      }
+    };
   }, [roomId]);
+
 
   return { gameState, loading, error };
 }

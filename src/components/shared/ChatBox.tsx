@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { supabase, sendChatMessage, getChatMessages, sendReaction } from '@/lib/supabase/client';
+import { MessageSquare, Send, SmilePlus, X } from 'lucide-react';
+import { supabase, sendChatMessage, getChatMessages } from '@/lib/supabase/client';
 
 const QUICK_EMOJIS = ['😂', '🔥', '💯', '🎉', '👏', '😱', '🤯', '💪', '❤️', '😎'];
 
@@ -31,10 +32,8 @@ export default function ChatBox({ roomId, playerId, playerNickname, isMinimized 
   useEffect(() => {
     if (!roomId) return;
 
-    // Cargar mensajes iniciales
     getChatMessages(roomId, 50).then(setMessages);
 
-    // Suscribirse a nuevos mensajes
     const channel = supabase.channel(`chat:${roomId}`);
     channel
       .on(
@@ -90,18 +89,18 @@ export default function ChatBox({ roomId, playerId, playerNickname, isMinimized 
           setIsOpen(true);
           setUnreadCount(0);
         }}
-        className="fixed bottom-4 right-4 w-14 h-14 bg-gradient-to-br from-pink-500 to-purple-600 rounded-full shadow-lg flex items-center justify-center text-white text-xl hover:scale-110 transition-transform relative"
+        className="fixed bottom-6 right-6 w-14 h-14 bg-gradient-to-br from-primary-500 to-secondary-500 rounded-full shadow-[0_8px_32px_rgba(168,85,247,0.3)] flex items-center justify-center text-white hover:scale-110 transition-transform relative border border-white/20 z-50"
         whileHover={{ scale: 1.1 }}
         whileTap={{ scale: 0.95 }}
       >
-        💬
+        <MessageSquare className="w-6 h-6" />
         {unreadCount > 0 && (
           <motion.div
-            className="absolute -top-2 -right-2 bg-red-500 text-white text-xs rounded-full w-6 h-6 flex items-center justify-center font-bold"
+            className="absolute -top-2 -right-2 bg-rose-500 text-white text-[10px] rounded-full min-w-[24px] h-6 px-1 flex items-center justify-center font-bold border-2 border-bg-dark shadow-sm"
             initial={{ scale: 0 }}
             animate={{ scale: 1 }}
           >
-            {unreadCount}
+            {unreadCount > 99 ? '99+' : unreadCount}
           </motion.div>
         )}
       </motion.button>
@@ -110,55 +109,71 @@ export default function ChatBox({ roomId, playerId, playerNickname, isMinimized 
 
   return (
     <motion.div
-      className="fixed bottom-4 right-4 w-80 h-96 bg-gradient-to-b from-gray-900 to-black border border-purple-500/30 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
-      initial={{ opacity: 0, scale: 0.8, y: 20 }}
+      className="fixed bottom-6 right-6 w-[340px] h-[450px] glass-panel rounded-2xl flex flex-col overflow-hidden z-50"
+      initial={{ opacity: 0, scale: 0.9, y: 20 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.8, y: 20 }}
+      exit={{ opacity: 0, scale: 0.9, y: 20 }}
     >
       {/* Header */}
-      <div className="bg-gradient-to-r from-purple-600 to-pink-600 px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="text-xl">💬</span>
-          <h3 className="font-bold text-white">Chat de Sala</h3>
+      <div className="bg-gradient-to-r from-bg-card/90 to-bg-dark/90 px-4 py-3 flex items-center justify-between border-b border-white/10">
+        <div className="flex items-center gap-2.5">
+          <div className="p-1.5 bg-primary-500/20 rounded-lg">
+            <MessageSquare className="w-4 h-4 text-primary-400" />
+          </div>
+          <h3 className="font-heading font-bold text-text-main text-sm">Chat de Sala</h3>
         </div>
         {isMinimized && (
           <button
             onClick={() => setIsOpen(false)}
-            className="text-white hover:bg-white/20 rounded p-1"
+            className="text-text-muted hover:text-white hover:bg-white/10 rounded-lg p-1.5 transition-colors"
           >
-            ✕
+            <X className="w-4 h-4" />
           </button>
         )}
       </div>
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-black/50">
+      <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-bg-dark/40">
         <AnimatePresence mode="popLayout">
-          {messages.map((msg, idx) => (
-            <motion.div
-              key={`${msg.id}-${idx}`}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              className={`flex gap-2 ${msg.player.nickname === playerNickname ? 'justify-end' : ''}`}
-            >
-              {msg.player.nickname !== playerNickname && (
-                <div className="text-2xl">{msg.player.avatar}</div>
-              )}
-              <div
-                className={`max-w-xs px-3 py-2 rounded-lg text-sm ${
-                  msg.player.nickname === playerNickname
-                    ? 'bg-purple-600 text-white'
-                    : 'bg-gray-700 text-gray-100'
-                }`}
+          {messages.map((msg, idx) => {
+            const isMe = msg.player.nickname === playerNickname;
+            
+            return (
+              <motion.div
+                key={`${msg.id}-${idx}`}
+                initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0 }}
+                className={`flex gap-3 max-w-[85%] ${isMe ? 'ml-auto flex-row-reverse' : ''}`}
               >
-                {msg.player.nickname !== playerNickname && (
-                  <p className="text-xs font-bold text-gray-300 mb-1">{msg.player.nickname}</p>
+                {!isMe && (
+                  <div className="w-8 h-8 rounded-full border border-white/10 overflow-hidden shrink-0 bg-bg-card flex items-center justify-center">
+                    {msg.player.avatar && msg.player.avatar.startsWith('http') ? (
+                      <img src={msg.player.avatar} alt="avatar" className="w-full h-full object-cover" />
+                    ) : (
+                      <span className="text-sm">{msg.player.avatar || '😁'}</span>
+                    )}
+                  </div>
                 )}
-                <p className="break-words">{msg.message}</p>
-              </div>
-            </motion.div>
-          ))}
+                
+                <div className="flex flex-col">
+                  {!isMe && (
+                    <span className="text-[10px] text-text-muted font-bold ml-1 mb-1 lowercase tracking-wide">{msg.player.nickname}</span>
+                  )}
+                  
+                  <div
+                    className={`px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed ${
+                      isMe
+                        ? 'bg-primary-500/20 border border-primary-500/30 text-white rounded-tr-sm'
+                        : 'bg-white/5 border border-white/10 text-text-main rounded-tl-sm'
+                    }`}
+                  >
+                    <p className="break-words">{msg.message}</p>
+                  </div>
+                </div>
+              </motion.div>
+            );
+          })}
         </AnimatePresence>
         <div ref={messagesEndRef} />
       </div>
@@ -170,14 +185,14 @@ export default function ChatBox({ roomId, playerId, playerNickname, isMinimized 
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            className="flex flex-wrap gap-2 p-3 bg-gray-800/50 overflow-x-auto"
+            className="flex flex-wrap items-center justify-start gap-1 p-3 bg-bg-card/95 border-t border-white/5"
           >
             {QUICK_EMOJIS.map((emoji) => (
               <motion.button
                 key={emoji}
                 onClick={() => handleQuickReaction(emoji)}
-                className="text-xl hover:scale-125 transition-transform"
-                whileHover={{ scale: 1.3 }}
+                className="w-8 h-8 flex items-center justify-center text-lg hover:bg-white/10 rounded-lg transition-colors"
+                whileHover={{ scale: 1.2 }}
                 whileTap={{ scale: 0.9 }}
               >
                 {emoji}
@@ -188,26 +203,29 @@ export default function ChatBox({ roomId, playerId, playerNickname, isMinimized 
       </AnimatePresence>
 
       {/* Input */}
-      <form onSubmit={handleSendMessage} className="p-3 border-t border-purple-500/30 bg-gray-900 flex gap-2">
+      <form onSubmit={handleSendMessage} className="p-3 bg-bg-card/90 border-t border-white/10 flex gap-2 items-end">
         <button
           type="button"
           onClick={() => setShowReactions(!showReactions)}
-          className="text-xl hover:scale-125 transition-transform"
+          className={`p-2 rounded-xl transition-colors shrink-0 mb-0.5 ${showReactions ? 'bg-primary-500/20 text-primary-400' : 'text-text-muted hover:text-white hover:bg-white/5'}`}
         >
-          😊
+          <SmilePlus className="w-5 h-5" />
         </button>
-        <input
-          type="text"
-          value={inputValue}
-          onChange={(e) => setInputValue(e.target.value)}
-          placeholder="Mensaje..."
-          className="flex-1 bg-gray-800 text-white rounded px-3 py-2 text-sm outline-none border border-purple-500/30 hover:border-purple-500 focus:border-purple-500"
-        />
+        <div className="flex-1 bg-black/40 border border-white/10 rounded-xl focus-within:border-primary-500/50 focus-within:ring-1 focus-within:ring-primary-500/50 transition-all">
+          <input
+            type="text"
+            value={inputValue}
+            onChange={(e) => setInputValue(e.target.value)}
+            placeholder="Escribe un mensaje..."
+            className="w-full bg-transparent text-white px-3 py-2.5 text-sm outline-none placeholder:text-gray-500"
+          />
+        </div>
         <button
           type="submit"
-          className="px-3 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded font-bold text-sm transition-colors"
+          disabled={!inputValue.trim()}
+          className="p-2.5 bg-gradient-to-br from-primary-400 to-primary-600 hover:from-primary-300 hover:to-primary-500 text-white rounded-xl shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed shrink-0 mb-0.5"
         >
-          ➤
+          <Send className="w-4 h-4 ml-0.5" />
         </button>
       </form>
     </motion.div>

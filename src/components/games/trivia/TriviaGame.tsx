@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Timer, Scoreboard, VictoryAnimation } from '@/components/shared';
+import { Timer, Scoreboard, VictoryAnimation, GameHeader } from '@/components/shared';
 import { useRoom, useGameState, useGameEvents } from '@/hooks';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
@@ -57,6 +57,13 @@ export default function TriviaGame() {
       setIsHost(currentPlayer.id === room.host_id);
     }
   }, [room, currentPlayer]);
+
+  // Redirigir al lobby si el estado de la sala cambia a 'waiting' (juego terminado)
+  useEffect(() => {
+    if (room?.status === 'waiting' && room?.current_game === null) {
+      router.push(`/room/${roomCode}`);
+    }
+  }, [room?.status, room?.current_game, roomCode, router]);
 
   // Sincronizar con gameState desde Supabase
   useEffect(() => {
@@ -230,6 +237,14 @@ export default function TriviaGame() {
     }
   }, [question, gameFinished, currentPlayer, players]);
 
+  if (!currentPlayer || !room) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 flex items-center justify-center">
+        <div className="w-12 h-12 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin"></div>
+      </div>
+    );
+  }
+
   if (!question && showVictory && currentPlayer) {
     const totalScore = players.find((p) => p.id === currentPlayer.id)?.score_total || 0;
     const sortedPlayers = [...players].sort((a, b) => (b.score_total || 0) - (a.score_total || 0));
@@ -243,7 +258,16 @@ export default function TriviaGame() {
           playerAvatar={player?.avatar || '😊'}
           score={totalScore}
           position={position}
-          onComplete={() => router.push(`/room/${roomCode}`)}
+          onComplete={async () => {
+            if (isHost && room) {
+              await (supabase.from('rooms') as any)
+                .update({ status: 'waiting', current_game: null })
+                .eq('id', room.id);
+              await supabase.from('game_state').delete().eq('room_id', room.id);
+            } else {
+              // Non-hosts will be redirected automatically by the realtime listener when the room status changes
+            }
+          }}
         />
       </>
     );
@@ -258,14 +282,23 @@ export default function TriviaGame() {
           animate={{ opacity: 1 }}
         >
           <p className="text-cyan-400 text-2xl mb-4">Game Over!</p>
-          <motion.button
-            onClick={() => router.push(`/room/${roomCode}`)}
-            className="px-6 py-3 bg-cyan-500 text-white rounded-lg hover:bg-cyan-600 transition-colors"
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-          >
-            Volver al Lobby
-          </motion.button>
+          {isHost ? (
+            <motion.button
+              onClick={async () => {
+                await (supabase.from('rooms') as any)
+                  .update({ status: 'waiting', current_game: null })
+                  .eq('id', room!.id);
+                await supabase.from('game_state').delete().eq('room_id', room!.id);
+              }}
+              className="px-6 py-3 bg-cyan-500 text-white rounded-lg hover:bg-cyan-600 font-bold"
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+            >
+              Terminar y Volver al Lobby
+            </motion.button>
+          ) : (
+            <p className="mt-6 text-gray-400 font-medium animate-pulse">Esperando al anfitrión para volver al lobby...</p>
+          )}
         </motion.div>
       </div>
     );
@@ -275,17 +308,13 @@ export default function TriviaGame() {
     <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 p-4">
       <div className="max-w-4xl mx-auto">
         {/* Header */}
-        <motion.div
-          className="flex justify-between items-center mb-8"
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-        >
-          <div>
-            <h1 className="text-3xl font-black text-cyan-400">Trivia Battle Royale</h1>
-            <p className="text-gray-400">Ronda {currentQuestion + 1}/10</p>
-          </div>
-          <Scoreboard players={players} />
-        </motion.div>
+        <GameHeader 
+          title="Trivia Battle Royale" 
+          subtitle={`Ronda ${currentQuestion + 1}/10`}
+          roomCode={roomCode}
+          isHost={isHost}
+          roomId={room?.id || ''}
+        />
 
         {/* Question Card */}
         <motion.div
