@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { Scoreboard } from '@/components/shared';
-import { useRoom } from '@/hooks';
+import { useRoom, useGameState } from '@/hooks';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
 import { insertGameEvent } from '@/lib/supabase/client';
@@ -57,6 +57,20 @@ export default function DibujaGame() {
       setCurrentPlayer(JSON.parse(player));
     }
   }, []);
+
+  // Sincronizar con gameState desde Supabase (tiempo real)
+  useEffect(() => {
+    if (gameState?.data) {
+      // @ts-ignore
+      setPhase(gameState.data.phase || 'waiting');
+      // @ts-ignore
+      setCurrentDrawerIndex(gameState.data.current_drawer_index || 0);
+      // @ts-ignore
+      setGuesses(gameState.data.guesses || new Map());
+      // @ts-ignore
+      setCurrentWord(gameState.data.current_word || '');
+    }
+  }, [gameState]);
 
   useEffect(() => {
     if (room && currentPlayer) {

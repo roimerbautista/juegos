@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { Timer, Scoreboard } from '@/components/shared';
-import { useRoom } from '@/hooks';
+import { useRoom, useGameState } from '@/hooks';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
 import { insertGameEvent } from '@/lib/supabase/client';
@@ -32,6 +32,7 @@ export default function QuienSoyGame() {
   const roomCode = params.code as string;
 
   const { room, players } = useRoom(roomCode);
+  const { gameState } = useGameState(room?.id || null);
   const [currentPlayer, setCurrentPlayer] = useState<any>(null);
   const [isHost, setIsHost] = useState(false);
   const [phase, setPhase] = useState<Phase>('voting');
@@ -48,6 +49,22 @@ export default function QuienSoyGame() {
       setCurrentPlayer(JSON.parse(player));
     }
   }, []);
+
+  // Sincronizar con gameState desde Supabase (tiempo real)
+  useEffect(() => {
+    if (gameState?.data) {
+      // @ts-ignore
+      setPhase(gameState.data.phase || 'voting');
+      // @ts-ignore
+      setCharacter(gameState.data.character || null);
+      // @ts-ignore
+      setCurrentPlayerIndex(gameState.data.current_player_index || 0);
+      // @ts-ignore
+      setVotes(gameState.data.votes || {});
+      // @ts-ignore
+      setQuestionsAsked(gameState.data.questions_asked || 0);
+    }
+  }, [gameState]);
 
   useEffect(() => {
     if (room && currentPlayer) {

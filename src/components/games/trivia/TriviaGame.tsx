@@ -54,7 +54,58 @@ export default function TriviaGame() {
     }
   }, [room, currentPlayer]);
 
-  // Initialize game
+  // Sincronizar con gameState desde Supabase
+  useEffect(() => {
+    if (gameState?.data) {
+      setCurrentQuestion(gameState.data.current_question || 0);
+      setPhase(gameState.data.phase || 'waiting');
+      setAnswers(gameState.data.answers || {});
+    }
+  }, [gameState]);
+
+  // Auto-advance a la siguiente pregunta después del reveal (Host)
+  useEffect(() => {
+    if (phase === 'reveal' && isHost && room && currentQuestion < TRIVIA_QUESTIONS.length - 1) {
+      const timer = setTimeout(async () => {
+        try {
+          const nextQuestion = currentQuestion + 1;
+          // @ts-ignore
+          await supabase
+            .from('game_state')
+            .update({
+              data: {
+                current_question: nextQuestion,
+                phase: 'question',
+                answers: {},
+                streak: gameState?.data?.streak || {},
+              },
+            })
+            .eq('room_id', room.id);
+
+          // Reset local state
+          setCurrentQuestion(nextQuestion);
+          setPhase('question');
+          setAnswers({});
+          setSelectedAnswer(null);
+          setAnswered(false);
+          setTimeUsed(0);
+        } catch (error) {
+          console.error('Error advancing question:', error);
+        }
+      }, 3000); // Esperar 3 segundos antes de avanzar
+
+      return () => clearTimeout(timer);
+    }
+  }, [phase, isHost, room, currentQuestion, gameState?.data?.streak]);
+
+  // Reset estados cuando cambia currentQuestion
+  useEffect(() => {
+    setSelectedAnswer(null);
+    setAnswered(false);
+    setTimeUsed(0);
+  }, [currentQuestion]);
+
+  // Initialize game (solo Host)
   useEffect(() => {
     if (isHost && !gameState) {
       initializeGame();

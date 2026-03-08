@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { Scoreboard } from '@/components/shared';
-import { useRoom } from '@/hooks';
+import { useRoom, useGameState } from '@/hooks';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
 import { insertGameEvent } from '@/lib/supabase/client';
@@ -18,6 +18,7 @@ export default function MafiaGame() {
   const roomCode = params.code as string;
 
   const { room, players } = useRoom(roomCode);
+  const { gameState } = useGameState(room?.id || null);
   const [currentPlayer, setCurrentPlayer] = useState<any>(null);
   const [isHost, setIsHost] = useState(false);
   const [myRole, setMyRole] = useState<MafiaRole | null>(null);
@@ -34,6 +35,22 @@ export default function MafiaGame() {
       setCurrentPlayer(JSON.parse(player));
     }
   }, []);
+
+  // Sincronizar con gameState desde Supabase (tiempo real)
+  useEffect(() => {
+    if (gameState?.data) {
+      // @ts-ignore
+      setPhase(gameState.data.phase || 'assignment');
+      // @ts-ignore
+      setRound(gameState.data.round || 0);
+      // @ts-ignore
+      setRoles(gameState.data.roles || {});
+      // @ts-ignore
+      setEliminated(gameState.data.eliminated || []);
+      // @ts-ignore
+      setVotes(gameState.data.votes || {});
+    }
+  }, [gameState]);
 
   useEffect(() => {
     if (room && currentPlayer) {
