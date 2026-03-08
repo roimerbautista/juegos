@@ -4,11 +4,12 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Timer, Scoreboard } from '@/components/shared';
+import { Timer, Scoreboard, VictoryAnimation } from '@/components/shared';
 import { useRoom, useGameState, useGameEvents } from '@/hooks';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
 import { insertGameEvent } from '@/lib/supabase/client';
+import { updateGameStats } from '@/hooks/useAchievements';
 import { TRIVIA_QUESTIONS } from '@/utils/triviaQuestions';
 import type { GameState, TriviaAnswer } from '@/types';
 
@@ -40,6 +41,9 @@ export default function TriviaGame() {
   const [phase, setPhase] = useState<Phase>('waiting');
   const [answers, setAnswers] = useState<Record<string, TriviaAnswer>>({});
   const [timeUsed, setTimeUsed] = useState(0);
+  const [showVictory, setShowVictory] = useState(false);
+  const [finalScore, setFinalScore] = useState(0);
+  const [gameFinished, setGameFinished] = useState(false);
 
   useEffect(() => {
     const player = localStorage.getItem('currentPlayer');
@@ -206,6 +210,44 @@ export default function TriviaGame() {
   };
 
   const question = TRIVIA_QUESTIONS[currentQuestion];
+
+  // Trigger victory animation when game ends
+  useEffect(() => {
+    if (!question && !gameFinished && currentPlayer) {
+      setGameFinished(true);
+      const totalScore = players.find((p) => p.id === currentPlayer.id)?.score_total || 0;
+      setFinalScore(totalScore);
+      
+      // Calcular posición del jugador
+      const sortedPlayers = [...players].sort((a, b) => (b.score_total || 0) - (a.score_total || 0));
+      const position = sortedPlayers.findIndex((p) => p.id === currentPlayer.id) + 1;
+      
+      // Actualizar stats y logros (solo después de un pequeño delay)
+      setTimeout(() => {
+        updateGameStats(currentPlayer.id, position === 1, totalScore, 'trivia');
+        setShowVictory(true);
+      }, 500);
+    }
+  }, [question, gameFinished, currentPlayer, players]);
+
+  if (!question && showVictory && currentPlayer) {
+    const totalScore = players.find((p) => p.id === currentPlayer.id)?.score_total || 0;
+    const sortedPlayers = [...players].sort((a, b) => (b.score_total || 0) - (a.score_total || 0));
+    const position = sortedPlayers.findIndex((p) => p.id === currentPlayer.id) + 1;
+    const player = players.find((p) => p.id === currentPlayer.id);
+
+    return (
+      <>
+        <VictoryAnimation
+          playerName={player?.nickname || 'Jugador'}
+          playerAvatar={player?.avatar || '😊'}
+          score={totalScore}
+          position={position}
+          onComplete={() => router.push(`/room/${roomCode}`)}
+        />
+      </>
+    );
+  }
 
   if (!question) {
     return (

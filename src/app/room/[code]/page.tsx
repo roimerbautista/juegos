@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { Users, Play, LogOut, Copy, Check } from 'lucide-react';
-import { PlayerCard, Scoreboard } from '@/components/shared';
+import { PlayerCard, Scoreboard, ChatBox } from '@/components/shared';
 import { useRoom } from '@/hooks';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
@@ -308,6 +308,16 @@ export default function RoomPage() {
           </motion.div>
         )}
       </div>
+
+      {/* Chat Widget */}
+      {room && currentPlayer && (
+        <ChatBox 
+          roomId={room.id} 
+          playerId={currentPlayer.id} 
+          playerNickname={currentPlayer.nickname}
+          isMinimized={true}
+        />
+      )}
     </div>
   );
 }

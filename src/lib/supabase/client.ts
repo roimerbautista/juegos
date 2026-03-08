@@ -133,3 +133,185 @@ export async function insertGameEvent(roomId: string, playerId: string, eventTyp
   if (error) throw error;
   return data;
 }
+
+// ============================================================================
+// CHAT FUNCTIONS
+// ============================================================================
+
+export async function sendChatMessage(roomId: string, playerId: string, message: string) {
+  // @ts-ignore
+  const { data, error } = await supabase
+    .from('chat_messages')
+    .insert([
+      {
+        room_id: roomId,
+        player_id: playerId,
+        message,
+      },
+    ])
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
+export async function getChatMessages(roomId: string, limit = 50) {
+  // @ts-ignore
+  const { data, error } = await supabase
+    .from('chat_messages')
+    .select('*, players(nickname, avatar)')
+    .eq('room_id', roomId)
+    .order('created_at', { ascending: true })
+    .limit(limit);
+
+  if (error) throw error;
+  return data || [];
+}
+
+// ============================================================================
+// ACHIEVEMENTS & STATS
+// ============================================================================
+
+export async function unlockAchievement(playerId: string, achievementKey: string, achievementData: any) {
+  // @ts-ignore
+  const { data, error } = await supabase
+    .from('player_achievements')
+    .insert([
+      {
+        player_id: playerId,
+        achievement_key: achievementKey,
+        name: achievementData.name,
+        description: achievementData.description,
+        icon_emoji: achievementData.icon_emoji,
+        rarity: achievementData.rarity,
+      },
+    ])
+    .select()
+    .single();
+
+  if (error && !error.message.includes('duplicate')) throw error;
+  return data;
+}
+
+export async function getPlayerAchievements(playerId: string) {
+  // @ts-ignore
+  const { data, error } = await supabase
+    .from('player_achievements')
+    .select('*')
+    .eq('player_id', playerId)
+    .order('unlocked_at', { ascending: false });
+
+  if (error) throw error;
+  return data || [];
+}
+
+export async function updatePlayerStats(playerId: string, updates: Record<string, any>) {
+  // @ts-ignore
+  const { data, error } = await supabase
+    .from('player_stats')
+    .upsert([
+      {
+        player_id: playerId,
+        ...updates,
+        updated_at: new Date().toISOString(),
+      },
+    ])
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
+export async function getPlayerStats(playerId: string) {
+  // @ts-ignore
+  const { data, error } = await supabase
+    .from('player_stats')
+    .select('*')
+    .eq('player_id', playerId)
+    .single();
+
+  if (error && !error.message.includes('not found')) throw error;
+  return data;
+}
+
+export async function getLeaderboard(gameType?: string, limit = 10) {
+  // @ts-ignore
+  let query = supabase
+    .from('player_stats')
+    .select('*, players(nickname, avatar)')
+    .order('win_rate', { ascending: false })
+    .limit(limit);
+
+  const { data, error } = await query;
+
+  if (error) throw error;
+  return data || [];
+}
+
+// ============================================================================
+// REACTIONS & NOTIFICATIONS
+// ============================================================================
+
+export async function sendReaction(fromPlayerId: string, toPlayerId: string, roomId: string, emoji: string) {
+  // @ts-ignore
+  const { data, error } = await supabase
+    .from('player_reactions')
+    .insert([
+      {
+        from_player_id: fromPlayerId,
+        to_player_id: toPlayerId,
+        room_id: roomId,
+        emoji,
+      },
+    ])
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
+export async function createNotification(playerId: string, notifData: any) {
+  // @ts-ignore
+  const { data, error } = await supabase
+    .from('notifications')
+    .insert([
+      {
+        player_id: playerId,
+        type: notifData.type,
+        title: notifData.title,
+        description: notifData.description,
+        icon_emoji: notifData.icon_emoji,
+      },
+    ])
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
+export async function getNotifications(playerId: string) {
+  // @ts-ignore
+  const { data, error } = await supabase
+    .from('notifications')
+    .select('*')
+    .eq('player_id', playerId)
+    .order('created_at', { ascending: false })
+    .limit(20);
+
+  if (error) throw error;
+  return data || [];
+}
+
+export async function markNotificationAsRead(notificationId: string) {
+  // @ts-ignore
+  const { error } = await supabase
+    .from('notifications')
+    .update({ read: true })
+    .eq('id', notificationId);
+
+  if (error) throw error;
+}
