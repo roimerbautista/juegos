@@ -1,0 +1,260 @@
+// @ts-nocheck
+'use client';
+
+import { useEffect, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Timer, Scoreboard } from '@/components/shared';
+import { useRoom, useGameState, useGameEvents } from '@/hooks';
+import { soundManager } from '@/lib/sounds/soundManager';
+import { supabase } from '@/lib/supabase/client';
+import { insertGameEvent } from '@/lib/supabase/client';
+import { TRIVIA_QUESTIONS } from '@/utils/triviaQuestions';
+import type { GameState, TriviaAnswer } from '@/types';
+
+type Phase = 'waiting' | 'question' | 'countdown' | 'reveal' | 'results' | 'finished';
+
+interface TriviaGameState extends Omit<GameState, 'data'> {
+  data: {
+    current_question?: number;
+    phase?: Phase;
+    answers?: Record<string, TriviaAnswer>;
+    streak?: Record<string, number>;
+  };
+}
+
+export default function TriviaGame() {
+  const router = useRouter();
+  const params = useParams();
+  const roomCode = params.code as string;
+
+  const { room, players } = useRoom(roomCode);
+  const { gameState } = useGameState(room?.id || null);
+  const { events } = useGameEvents(room?.id || null);
+
+  const [currentPlayer, setCurrentPlayer] = useState<any>(null);
+  const [isHost, setIsHost] = useState(false);
+  const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
+  const [answered, setAnswered] = useState(false);
+  const [currentQuestion, setCurrentQuestion] = useState(0);
+  const [phase, setPhase] = useState<Phase>('waiting');
+  const [answers, setAnswers] = useState<Record<string, TriviaAnswer>>({});
+  const [timeUsed, setTimeUsed] = useState(0);
+
+  useEffect(() => {
+    const player = localStorage.getItem('currentPlayer');
+    if (player) {
+      setCurrentPlayer(JSON.parse(player));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (room && currentPlayer) {
+      setIsHost(currentPlayer.id === room.host_id);
+    }
+  }, [room, currentPlayer]);
+
+  // Initialize game
+  useEffect(() => {
+    if (isHost && !gameState) {
+      initializeGame();
+    }
+  }, [isHost, gameState]);
+
+  const initializeGame = async () => {
+    if (!room) return;
+
+    try {
+      // @ts-ignore
+      await supabase.from('game_state').insert([
+        {
+          room_id: room.id,
+          game_type: 'trivia',
+          round: 0,
+          phase: 'question',
+          data: {
+            current_question: 0,
+            phase: 'question',
+            answers: {},
+            streak: {},
+          },
+        },
+      ]);
+    } catch (error) {
+      console.error('Error initializing game:', error);
+    }
+  };
+
+  // Handle timer completion
+  const handleTimerComplete = async () => {
+    if (phase !== 'question' || !room || !currentPlayer) return;
+
+    if (!answered) {
+      soundManager.play('incorrect');
+    }
+
+    // Record answer if not submitted
+    if (!answered) {
+      await submitAnswer(-1);
+    }
+
+    // Show reveal phase
+    setPhase('reveal');
+  };
+
+  // Submit answer
+  const submitAnswer = async (optionIndex: number) => {
+    if (!room || !currentPlayer || answered) return;
+
+    soundManager.play('button-click');
+    setSelectedAnswer(optionIndex);
+    setAnswered(true);
+
+    const question = TRIVIA_QUESTIONS[currentQuestion];
+    const isCorrect = optionIndex === question.correct_answer;
+
+    if (isCorrect) {
+      soundManager.play('correct');
+    } else {
+      soundManager.play('incorrect');
+    }
+
+    // Calculate points
+    const timeBasedPoints = Math.max(0, 1000 - timeUsed);
+    const points = isCorrect ? timeBasedPoints : 0;
+
+    // Send event to other players
+    await insertGameEvent(room.id, currentPlayer.id, 'answer_submitted', {
+      question_index: currentQuestion,
+      answer: optionIndex,
+      correct: isCorrect,
+      points,
+      time_used: timeUsed,
+    });
+
+    // Update answer in game state
+    const updatedAnswers = {
+      ...answers,
+      [currentPlayer.id]: {
+        player_id: currentPlayer.id,
+        answer: optionIndex,
+        time_ms: timeUsed * 1000,
+        correct: isCorrect,
+        points,
+      },
+    };
+
+    setAnswers(updatedAnswers);
+
+    // Update player score
+    // @ts-ignore
+    await supabase
+      .from('players')
+      .update({ score_total: (players.find((p) => p.id === currentPlayer.id)?.score_total || 0) + points })
+      .eq('id', currentPlayer.id);
+  };
+
+  const question = TRIVIA_QUESTIONS[currentQuestion];
+
+  if (!question) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 flex items-center justify-center p-4">
+        <motion.div
+          className="text-center"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+        >
+          <p className="text-cyan-400 text-2xl mb-4">Game Over!</p>
+          <motion.button
+            onClick={() => router.push(`/room/${roomCode}`)}
+            className="px-6 py-3 bg-cyan-500 text-white rounded-lg hover:bg-cyan-600 transition-colors"
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+          >
+            Volver al Lobby
+          </motion.button>
+        </motion.div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 p-4">
+      <div className="max-w-4xl mx-auto">
+        {/* Header */}
+        <motion.div
+          className="flex justify-between items-center mb-8"
+          initial={{ opacity: 0, y: -20 }}
+          animate={{ opacity: 1, y: 0 }}
+        >
+          <div>
+            <h1 className="text-3xl font-black text-cyan-400">Trivia Battle Royale</h1>
+            <p className="text-gray-400">Ronda {currentQuestion + 1}/10</p>
+          </div>
+          <Scoreboard players={players} />
+        </motion.div>
+
+        {/* Question Card */}
+        <motion.div
+          className="bg-black/60 border border-cyan-500/30 rounded-2xl p-8 mb-8"
+          initial={{ opacity: 0, scale: 0.9 }}
+          animate={{ opacity: 1, scale: 1 }}
+          key={currentQuestion}
+        >
+          {/* Timer */}
+          <div className="mb-8 flex justify-center">
+            <Timer duration={15} onComplete={handleTimerComplete} onTick={(seconds) => setTimeUsed(15 - seconds)} />
+          </div>
+
+          {/* Question */}
+          <motion.h2
+            className="text-2xl font-bold text-cyan-400 text-center mb-8"
+            initial={{ opacity: 0, x: -20 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ delay: 0.2 }}
+          >
+            {question.question}
+          </motion.h2>
+
+          {/* Options */}
+          <div className="grid grid-cols-2 gap-4">
+            {question.options.map((option, index) => (
+              <motion.button
+                key={index}
+                onClick={() => !answered && submitAnswer(index)}
+                disabled={answered}
+                className={`p-4 rounded-lg border-2 font-bold transition-all ${
+                  selectedAnswer === index
+                    ? index === question.correct_answer
+                      ? 'border-green-500 bg-green-500/20 text-green-200'
+                      : 'border-red-500 bg-red-500/20 text-red-200'
+                    : answered
+                      ? 'border-gray-600 bg-gray-900/20 text-gray-400 opacity-50'
+                      : 'border-purple-500/30 bg-purple-900/20 text-purple-200 hover:border-purple-500/60 hover:bg-purple-900/40'
+                }`}
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.1 * (index + 1) }}
+                whileHover={!answered ? { scale: 1.05 } : {}}
+                whileTap={!answered ? { scale: 0.95 } : {}}
+              >
+                {option}
+              </motion.button>
+            ))}
+          </div>
+        </motion.div>
+
+        {/* Answered message */}
+        {answered && (
+          <motion.div
+            className="text-center py-4 px-6 bg-cyan-500/20 border border-cyan-500/50 rounded-lg"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+          >
+            <p className="text-cyan-300 font-bold">✓ Respuesta enviada</p>
+          </motion.div>
+        )}
+      </div>
+    </div>
+  );
+}

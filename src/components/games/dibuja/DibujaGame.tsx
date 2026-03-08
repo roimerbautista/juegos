@@ -1,0 +1,382 @@
+// @ts-nocheck
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { motion } from 'framer-motion';
+import { Scoreboard } from '@/components/shared';
+import { useRoom } from '@/hooks';
+import { soundManager } from '@/lib/sounds/soundManager';
+import { supabase } from '@/lib/supabase/client';
+import { insertGameEvent } from '@/lib/supabase/client';
+
+const DRAW_WORDS = {
+  facil: ['gato', 'casa', 'sol', 'árbol', 'manzana', 'pájaro', 'corazón', 'estrella'],
+  medio: ['dinosaurio', 'guitarra', 'montaña', 'teléfono', 'astronauta', 'pirámide'],
+  dificil: ['relatividad', 'nostalgia', 'justicia', 'caos', 'inspiración', 'infinito'],
+};
+
+type Phase = 'select' | 'drawing' | 'guessing' | 'reveal' | 'finished';
+type Difficulty = 'facil' | 'medio' | 'dificil';
+
+interface DrawPoint {
+  x: number;
+  y: number;
+}
+
+interface DrawStroke {
+  points: DrawPoint[];
+  color: string;
+  width: number;
+}
+
+export default function DibujaGame() {
+  const router = useRouter();
+  const params = useParams();
+  const roomCode = params.code as string;
+
+  const { room, players } = useRoom(roomCode);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  const [currentPlayer, setCurrentPlayer] = useState<any>(null);
+  const [isHost, setIsHost] = useState(false);
+  const [phase, setPhase] = useState<Phase>('select');
+  const [difficulty, setDifficulty] = useState<Difficulty>('facil');
+  const [currentWord, setCurrentWord] = useState('');
+  const [currentDrawerIndex, setCurrentDrawerIndex] = useState(0);
+  const [guesses, setGuesses] = useState<Map<string, string>>(new Map());
+  const [currentGuess, setCurrentGuess] = useState('');
+  const [strokes, setStrokes] = useState<DrawStroke[]>([]);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [color, setColor] = useState('#00ffff');
+  const [width, setWidth] = useState(3);
+
+  useEffect(() => {
+    const player = localStorage.getItem('currentPlayer');
+    if (player) {
+      setCurrentPlayer(JSON.parse(player));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (room && currentPlayer) {
+      setIsHost(currentPlayer.id === room.host_id);
+    }
+  }, [room, currentPlayer]);
+
+  const currentDrawer = players[currentDrawerIndex];
+  const isDrawing_player = currentPlayer?.id === currentDrawer?.id;
+
+  // Canvas drawing logic
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // Clear canvas
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Draw strokes
+    strokes.forEach((stroke) => {
+      ctx.strokeStyle = stroke.color;
+      ctx.lineWidth = stroke.width;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (stroke.points.length > 0) {
+        ctx.beginPath();
+        ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
+        stroke.points.forEach((point) => {
+          ctx.lineTo(point.x, point.y);
+        });
+        ctx.stroke();
+      }
+    });
+  }, [strokes]);
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!isDrawing_player || phase !== 'drawing') return;
+    setIsDrawing(true);
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!isDrawing || !isDrawing_player || !canvasRef.current) return;
+
+    const canvas = canvasRef.current;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    setStrokes((prev) => {
+      const lastStroke = prev[prev.length - 1];
+      if (lastStroke && lastStroke.color === color && lastStroke.width === width) {
+        return [
+          ...prev.slice(0, -1),
+          {
+            ...lastStroke,
+            points: [...lastStroke.points, { x, y }],
+          },
+        ];
+      } else {
+        return [...prev, { points: [{ x, y }], color, width }];
+      }
+    });
+  };
+
+  const handleMouseUp = () => {
+    setIsDrawing(false);
+  };
+
+  const startGame = (diff: Difficulty) => {
+    setDifficulty(diff);
+    const words = DRAW_WORDS[diff];
+    setCurrentWord(words[Math.floor(Math.random() * words.length)]);
+    setPhase('drawing');
+    soundManager.play('chime');
+  };
+
+  const submitGuess = async () => {
+    if (!room || !currentGuess.trim() || isDrawing_player) return;
+
+    const guess = currentGuess.toLowerCase().trim();
+    const isCorrect = guess === currentWord.toLowerCase();
+
+    if (isCorrect) {
+      soundManager.play('correct');
+      setGuesses((prev) => new Map(prev).set(currentPlayer.id, guess));
+      setPhase('reveal');
+
+      // Update scores
+      // @ts-ignore
+      await supabase
+        .from('players')
+        .update({
+          score_total: (players.find((p) => p.id === currentPlayer.id)?.score_total || 0) + 300,
+        })
+        .eq('id', currentPlayer.id);
+
+      // @ts-ignore
+      await supabase
+        .from('players')
+        .update({
+          score_total: (players.find((p) => p.id === currentDrawer?.id)?.score_total || 0) + 200,
+        })
+        .eq('id', currentDrawer?.id);
+    } else {
+      soundManager.play('incorrect');
+      setCurrentGuess('');
+    }
+  };
+
+  const handleNextRound = () => {
+    setCurrentDrawerIndex((prev) => (prev + 1) % players.length);
+    setPhase('select');
+    setGuesses(new Map());
+    setStrokes([]);
+    setColor('#00ffff');
+    setWidth(3);
+  };
+
+  if (phase === 'finished') {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 flex items-center justify-center p-4">
+        <motion.div className="text-center" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+          <h2 className="text-3xl font-bold text-cyan-400 mb-4">¡Fin del Juego!</h2>
+          <Scoreboard players={players} />
+          <motion.button
+            onClick={() => router.push(`/room/${roomCode}`)}
+            className="mt-6 px-6 py-3 bg-cyan-500 text-white rounded-lg hover:bg-cyan-600"
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+          >
+            Volver al Lobby
+          </motion.button>
+        </motion.div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 p-4">
+      <div className="max-w-6xl mx-auto">
+        {/* Header */}
+        <motion.div
+          className="flex justify-between items-center mb-8"
+          initial={{ opacity: 0, y: -20 }}
+          animate={{ opacity: 1, y: 0 }}
+        >
+          <div>
+            <h1 className="text-3xl font-black text-cyan-400">🎨 Dibuja y Adivina</h1>
+            <p className="text-gray-400">Dibujante: {currentDrawer?.nickname}</p>
+          </div>
+          <Scoreboard players={players} />
+        </motion.div>
+
+        {phase === 'select' && isHost && (
+          <motion.div
+            className="bg-black/60 border border-cyan-500/30 rounded-2xl p-8 text-center"
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+          >
+            <h2 className="text-2xl font-bold text-cyan-400 mb-6">Selecciona dificultad</h2>
+
+            <div className="grid grid-cols-3 gap-4">
+              {(['facil', 'medio', 'dificil'] as Difficulty[]).map((diff) => (
+                <motion.button
+                  key={diff}
+                  onClick={() => startGame(diff)}
+                  className="px-6 py-4 bg-purple-600/30 border border-purple-500/50 text-purple-300 rounded-lg hover:bg-purple-600/50 font-bold"
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.95 }}
+                >
+                  {diff === 'facil' && '😊 Fácil'}
+                  {diff === 'medio' && '🤔 Medio'}
+                  {diff === 'dificil' && '🤯 Difícil'}
+                </motion.button>
+              ))}
+            </div>
+          </motion.div>
+        )}
+
+        {(phase === 'drawing' || phase === 'guessing' || phase === 'reveal') && (
+          <motion.div
+            className="grid grid-cols-1 lg:grid-cols-3 gap-6"
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+          >
+            {/* Canvas */}
+            <div className="lg:col-span-2">
+              <motion.div className="bg-black/60 border border-cyan-500/30 rounded-2xl p-4 h-96 flex items-center justify-center overflow-hidden">
+                <canvas
+                  ref={canvasRef}
+                  width={500}
+                  height={400}
+                  className={`border border-cyan-500/50 rounded cursor-crosshair ${isDrawing_player ? 'cursor-crosshair' : 'cursor-default'}`}
+                  onMouseDown={handleMouseDown}
+                  onMouseMove={handleMouseMove}
+                  onMouseUp={handleMouseUp}
+                  onMouseLeave={handleMouseUp}
+                />
+              </motion.div>
+
+              {isDrawing_player && phase === 'drawing' && (
+                <motion.div className="mt-4 bg-black/60 border border-cyan-500/30 rounded-2xl p-4 flex gap-2">
+                  <input
+                    type="color"
+                    value={color}
+                    onChange={(e) => setColor(e.target.value)}
+                    className="w-12 h-12 rounded cursor-pointer"
+                  />
+
+                  <input
+                    type="range"
+                    min="1"
+                    max="20"
+                    value={width}
+                    onChange={(e) => setWidth(Number(e.target.value))}
+                    className="flex-1"
+                  />
+
+                  <motion.button
+                    onClick={() => setStrokes([])}
+                    className="px-4 py-2 bg-red-600/30 border border-red-500/50 text-red-300 rounded hover:bg-red-600/50 font-bold"
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.95 }}
+                  >
+                    Limpiar
+                  </motion.button>
+
+                  <motion.button
+                    onClick={() => setPhase('guessing')}
+                    className="px-6 py-2 bg-cyan-500 text-white rounded hover:bg-cyan-600 font-bold"
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.95 }}
+                  >
+                    Listo
+                  </motion.button>
+                </motion.div>
+              )}
+            </div>
+
+            {/* Guesses */}
+            <div className="bg-black/60 border border-cyan-500/30 rounded-2xl p-4 h-96 overflow-y-auto flex flex-col">
+              <h3 className="text-cyan-400 font-bold mb-4">Adivinanzas</h3>
+
+              {phase === 'guessing' && !isDrawing_player && (
+                <div className="space-y-2 mb-4">
+                  <input
+                    type="text"
+                    value={currentGuess}
+                    onChange={(e) => setCurrentGuess(e.target.value)}
+                    placeholder="¿Qué es?"
+                    className="w-full bg-gray-900/50 border border-cyan-500/30 rounded px-2 py-1 text-white"
+                    onKeyPress={(e) => {
+                      if (e.key === 'Enter') {
+                        submitGuess();
+                      }
+                    }}
+                  />
+
+                  <motion.button
+                    onClick={submitGuess}
+                    disabled={!currentGuess.trim()}
+                    className="w-full px-2 py-1 bg-cyan-500 text-white rounded hover:bg-cyan-600 disabled:opacity-50 text-sm font-bold"
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.95 }}
+                  >
+                    Enviar
+                  </motion.button>
+                </div>
+              )}
+
+              <div className="flex-1 space-y-2 overflow-y-auto">
+                {Array.from(guesses.entries()).map(([playerId, guess]) => (
+                  <motion.div
+                    key={playerId}
+                    className="p-2 bg-purple-500/20 border border-purple-500/50 rounded text-sm"
+                    initial={{ opacity: 0, x: -20 }}
+                    animate={{ opacity: 1, x: 0 }}
+                  >
+                    <p className="font-bold text-cyan-300">{players.find((p) => p.id === playerId)?.nickname}</p>
+                    <p className="text-gray-300">{guess}</p>
+                  </motion.div>
+                ))}
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {phase === 'reveal' && (
+          <motion.div
+            className="bg-black/60 border border-cyan-500/30 rounded-2xl p-8 text-center"
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+          >
+            <p className="text-gray-300 mb-4">La palabra era:</p>
+            <motion.h2
+              className="text-4xl font-bold text-cyan-400 mb-6"
+              animate={{ scale: [1, 1.2, 1] }}
+              transition={{ duration: 1 }}
+            >
+              {currentWord}
+            </motion.h2>
+
+            {isHost && (
+              <motion.button
+                onClick={handleNextRound}
+                className="px-6 py-3 bg-cyan-500 text-white rounded-lg hover:bg-cyan-600 font-bold"
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
+              >
+                Siguiente Ronda
+              </motion.button>
+            )}
+          </motion.div>
+        )}
+      </div>
+    </div>
+  );
+}
