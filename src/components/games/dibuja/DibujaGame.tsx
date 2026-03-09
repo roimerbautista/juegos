@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { Scoreboard, GameHeader } from '@/components/shared';
+import { Timer, Scoreboard, GameHeader } from '@/components/shared';
 import { useRoom, useGameState } from '@/hooks';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
@@ -89,6 +89,35 @@ export default function DibujaGame() {
   const currentDrawer = players[currentDrawerIndex];
   const isDrawing_player = currentPlayer?.id === currentDrawer?.id;
 
+  // Realtime Broadcast channel for drawing strokes and guesses
+  useEffect(() => {
+    if (!room) return;
+
+    const channel = supabase.channel(`dibuja_${room.id}`, {
+      config: { broadcast: { self: false } },
+    });
+
+    channel
+      .on('broadcast', { event: 'stroke' }, (payload) => {
+        if (!isDrawing_player) {
+          setStrokes((prev) => [...prev, payload.payload as DrawStroke]);
+        }
+      })
+      .on('broadcast', { event: 'clear' }, () => {
+        if (!isDrawing_player) {
+          setStrokes([]);
+        }
+      })
+      .on('broadcast', { event: 'guess' }, (payload) => {
+        setGuesses((prev) => new Map(prev).set(payload.payload.playerId, payload.payload.guess));
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [room, isDrawing_player]);
+
   // Canvas drawing logic
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -150,26 +179,103 @@ export default function DibujaGame() {
 
   const handleMouseUp = () => {
     setIsDrawing(false);
+    
+    if (strokes.length > 0 && isDrawing_player && room) {
+      const lastStroke = strokes[strokes.length - 1];
+      supabase.channel(`dibuja_${room.id}`).send({
+        type: 'broadcast',
+        event: 'stroke',
+        payload: lastStroke,
+      });
+    }
   };
 
-  const startGame = (diff: Difficulty) => {
+  const handleClearStrokes = () => {
+    setStrokes([]);
+    if (isDrawing_player && room) {
+      supabase.channel(`dibuja_${room.id}`).send({
+        type: 'broadcast',
+        event: 'clear',
+      });
+    }
+  };
+
+  const handleListo = async () => {
+    if (!room || !gameState) return;
+    setPhase('guessing');
+    
+    // @ts-ignore
+    await supabase.from('game_state').update({
+      data: {
+        ...gameState.data,
+        phase: 'guessing',
+      }
+    }).eq('room_id', room.id);
+  };
+
+  // Host: Timer para terminar la fase de guessing si nadie adivina
+  useEffect(() => {
+    if (!isHost || phase !== 'guessing' || !room || !gameState) return;
+
+    const timer = setTimeout(() => {
+      // @ts-ignore
+      supabase.from('game_state').update({
+        data: {
+          ...gameState.data,
+          phase: 'reveal',
+        }
+      }).eq('room_id', room.id);
+    }, 60000); // 60 segundos para adivinar
+
+    return () => clearTimeout(timer);
+  }, [phase, isHost, room, gameState]);
+
+  const startGame = async (diff: Difficulty) => {
+    if (!room || !gameState) return;
+
     setDifficulty(diff);
     const words = DRAW_WORDS[diff];
-    setCurrentWord(words[Math.floor(Math.random() * words.length)]);
+    const word = words[Math.floor(Math.random() * words.length)];
+    setCurrentWord(word);
     setPhase('drawing');
     soundManager.play('chime');
+
+    // @ts-ignore
+    await supabase.from('game_state').update({
+      data: {
+        ...gameState.data,
+        phase: 'drawing',
+        current_word: word,
+        current_drawer_index: currentDrawerIndex,
+      }
+    }).eq('room_id', room.id);
   };
 
   const submitGuess = async () => {
-    if (!room || !currentGuess.trim() || isDrawing_player) return;
+    if (!room || !currentGuess.trim() || isDrawing_player || !gameState) return;
 
     const guess = currentGuess.toLowerCase().trim();
     const isCorrect = guess === currentWord.toLowerCase();
 
+    setGuesses((prev) => new Map(prev).set(currentPlayer.id, guess));
+    
+    supabase.channel(`dibuja_${room.id}`).send({
+      type: 'broadcast',
+      event: 'guess',
+      payload: { playerId: currentPlayer.id, guess },
+    });
+
     if (isCorrect) {
       soundManager.play('correct');
-      setGuesses((prev) => new Map(prev).set(currentPlayer.id, guess));
       setPhase('reveal');
+
+      // @ts-ignore
+      await supabase.from('game_state').update({
+        data: {
+          ...gameState.data,
+          phase: 'reveal',
+        }
+      }).eq('room_id', room.id);
 
       // Update scores
       // @ts-ignore
@@ -193,13 +299,26 @@ export default function DibujaGame() {
     }
   };
 
-  const handleNextRound = () => {
-    setCurrentDrawerIndex((prev) => (prev + 1) % players.length);
+  const handleNextRound = async () => {
+    if (!room || !gameState) return;
+
+    const nextIndex = (currentDrawerIndex + 1) % players.length;
+    setCurrentDrawerIndex(nextIndex);
     setPhase('select');
     setGuesses(new Map());
     setStrokes([]);
     setColor('#00ffff');
     setWidth(3);
+
+    // @ts-ignore
+    await supabase.from('game_state').update({
+      data: {
+        ...gameState.data,
+        phase: 'select',
+        current_drawer_index: nextIndex,
+        current_word: '',
+      }
+    }).eq('room_id', room.id);
   };
 
   if (!currentPlayer || !room) {
@@ -316,7 +435,7 @@ export default function DibujaGame() {
                   />
 
                   <motion.button
-                    onClick={() => setStrokes([])}
+                    onClick={handleClearStrokes}
                     className="px-4 py-2 bg-red-600/30 border border-red-500/50 text-red-300 rounded hover:bg-red-600/50 font-bold"
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
@@ -325,7 +444,7 @@ export default function DibujaGame() {
                   </motion.button>
 
                   <motion.button
-                    onClick={() => setPhase('guessing')}
+                    onClick={handleListo}
                     className="px-6 py-2 bg-cyan-500 text-white rounded hover:bg-cyan-600 font-bold"
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
@@ -337,8 +456,13 @@ export default function DibujaGame() {
             </div>
 
             {/* Guesses */}
-            <div className="bg-black/60 border border-cyan-500/30 rounded-2xl p-4 h-96 overflow-y-auto flex flex-col">
-              <h3 className="text-cyan-400 font-bold mb-4">Adivinanzas</h3>
+            <div className="bg-black/60 border border-cyan-500/30 rounded-2xl p-4 h-96 overflow-y-auto flex flex-col relative">
+              <div className="flex justify-between items-center mb-4">
+                <h3 className="text-cyan-400 font-bold">Adivinanzas</h3>
+                {phase === 'guessing' && (
+                  <Timer duration={60} onComplete={() => {}} size={40} />
+                )}
+              </div>
 
               {phase === 'guessing' && !isDrawing_player && (
                 <div className="space-y-2 mb-4">

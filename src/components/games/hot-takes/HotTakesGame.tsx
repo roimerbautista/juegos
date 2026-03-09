@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { Scoreboard, VictoryAnimation, GameHeader } from '@/components/shared';
-import { useRoom, useGameState } from '@/hooks';
+import { useRoom, useGameState, useGameEvents } from '@/hooks';
 import { updateGameStats } from '@/hooks/useAchievements';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
@@ -30,6 +30,7 @@ export default function HotTakesGame() {
 
   const { room, players } = useRoom(roomCode);
   const { gameState } = useGameState(room?.id || null);
+  const { events } = useGameEvents(room?.id || null);
   const [currentPlayer, setCurrentPlayer] = useState<any>(null);
   const [isHost, setIsHost] = useState(false);
   const [phase, setPhase] = useState<Phase>('voting');
@@ -38,6 +39,14 @@ export default function HotTakesGame() {
   const [round, setRound] = useState(0);
   const [showVictory, setShowVictory] = useState(false);
   const [gameFinished, setGameFinished] = useState(false);
+
+  const eventsRef = useRef(events);
+  const gameStateRef = useRef(gameState);
+
+  useEffect(() => {
+    eventsRef.current = events;
+    gameStateRef.current = gameState;
+  }, [events, gameState]);
 
   useEffect(() => {
     const player = localStorage.getItem('currentPlayer');
@@ -77,26 +86,101 @@ export default function HotTakesGame() {
   const total = agreeCount + disagreeCount;
   const agreePercent = total > 0 ? (agreeCount / total) * 100 : 50;
 
-  const handleVote = (agree: boolean) => {
-    if (phase !== 'voting') return;
+  const handleVote = async (agree: boolean) => {
+    if (phase !== 'voting' || !room) return;
     soundManager.play('button-click');
 
+    // Optimistically update local UI
     setVotes((prev) => ({
       ...prev,
       [currentPlayer.id]: agree,
     }));
 
-    if (Object.keys(votes).length === players.length - 1) {
-      setPhase('reveal');
-    }
+    await insertGameEvent(room.id, currentPlayer.id, 'hot_takes_vote', {
+      round,
+      agree,
+    });
   };
 
+  // Host: Check if everyone voted
+  useEffect(() => {
+    if (!isHost || phase !== 'voting' || !room || !gameState) return;
+
+    const currentVotes = events.filter(
+      (e) => e.event_type === 'hot_takes_vote' && e.payload.round === round
+    );
+
+    const activePlayersCount = players.filter(p => p.connected !== false).length;
+
+    if (currentVotes.length >= activePlayersCount && activePlayersCount > 0) {
+      if (currentVotes.length === 0) return;
+      // @ts-ignore
+      ;(supabase.from('game_state') as any)
+        .update({
+          data: {
+            ...gameState.data,
+            phase: 'reveal',
+            votes: currentVotes.reduce((acc, e) => ({ ...acc, [e.player_id]: e.payload.agree }), {}),
+          },
+        })
+        .eq('room_id', room.id);
+    }
+  }, [events, phase, isHost, room, round, players, gameState]);
+
+  // Host: Fallback timer (15s) for voting phase
+  useEffect(() => {
+    if (!isHost || phase !== 'voting' || !room) return;
+
+    const timer = setTimeout(() => {
+      const latestEvents = eventsRef.current;
+      const latestGameState = gameStateRef.current;
+      if (!latestGameState) return;
+
+      const currentVotes = latestEvents.filter(
+        (e) => e.event_type === 'hot_takes_vote' && e.payload.round === round
+      );
+
+      if (currentVotes.length === 0) return;
+      // @ts-ignore
+      ;(supabase.from('game_state') as any)
+        .update({
+          data: {
+            ...latestGameState.data,
+            phase: 'reveal',
+            votes: currentVotes.reduce((acc, e) => ({ ...acc, [e.player_id]: e.payload.agree }), {}),
+          },
+        })
+        .eq('room_id', room.id);
+    }, 15000);
+
+    return () => clearTimeout(timer);
+  }, [phase, isHost, room, round]);
+
   const handleNextStatement = async () => {
+    if (!room || !gameState) return;
+    
     if (round < HOT_STATEMENTS.length - 1) {
-      setRound((prev) => prev + 1);
+      // Next round
+      const nextRound = round + 1;
+      
+      // Update UI optimistically
+      setRound(nextRound);
       setStatementIndex((prev) => (prev + 1) % HOT_STATEMENTS.length);
       setVotes({});
       setPhase('voting');
+
+      // @ts-ignore
+      await (supabase.from('game_state') as any)
+        .update({
+          data: {
+            ...gameState.data,
+            round: nextRound,
+            phase: 'voting',
+            votes: {},
+          },
+        })
+        .eq('room_id', room.id);
+
     } else {
       // Juego terminado - actualizar estadísticas y mostrar victoria
       if (!gameFinished && currentPlayer) {
@@ -205,7 +289,7 @@ export default function HotTakesGame() {
                 </motion.button>
               </div>
 
-              <p className="text-center text-sm text-gray-400">{Object.keys(votes).length}/{players.length} votaron</p>
+              <p className="text-center text-sm text-gray-400">{events.filter((e) => e.event_type === 'hot_takes_vote' && e.payload.round === round).length}/{players.filter(p => p.connected !== false).length} votaron</p>
             </div>
           )}
 

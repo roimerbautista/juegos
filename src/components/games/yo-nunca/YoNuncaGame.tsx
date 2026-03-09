@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { Timer, Scoreboard, GameHeader } from '@/components/shared';
-import { useRoom, useGameState } from '@/hooks';
+import { useRoom, useGameState, useGameEvents } from '@/hooks';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
 import { insertGameEvent } from '@/lib/supabase/client';
@@ -46,6 +46,7 @@ export default function YoNuncaGame() {
 
   const { room, players } = useRoom(roomCode);
   const { gameState } = useGameState(room?.id || null);
+  const { events } = useGameEvents(room?.id || null);
   const [currentPlayer, setCurrentPlayer] = useState<any>(null);
   const [isHost, setIsHost] = useState(false);
   const [phase, setPhase] = useState<Phase>('input');
@@ -54,6 +55,14 @@ export default function YoNuncaGame() {
   const [statement, setStatement] = useState('');
   const [votes, setVotes] = useState<Record<string, boolean>>({});
   const [stats, setStats] = useState<Record<string, number>>({});
+
+  const eventsRef = useRef(events);
+  const gameStateRef = useRef(gameState);
+
+  useEffect(() => {
+    eventsRef.current = events;
+    gameStateRef.current = gameState;
+  }, [events, gameState]);
 
   useEffect(() => {
     const player = localStorage.getItem('currentPlayer');
@@ -106,9 +115,23 @@ export default function YoNuncaGame() {
       statement,
       mode,
     });
+    
+    // Update game state immediately since statement is single-player
+    // @ts-ignore
+    await (supabase.from('game_state') as any)
+      .update({
+        data: {
+          ...gameState?.data,
+          phase: 'voting',
+          current_statement: statement,
+          mode,
+          votes: {},
+        },
+      })
+      .eq('room_id', room.id);
   };
 
-  const handleVote = (vote: boolean) => {
+  const handleVote = async (vote: boolean) => {
     if (!room || phase !== 'voting') return;
 
     soundManager.play('button-click');
@@ -117,17 +140,87 @@ export default function YoNuncaGame() {
       [currentPlayer.id]: vote,
     }));
 
-    // Si todos han votado, mostrar reveal
-    if (Object.keys(votes).length === players.length - 1) {
-      setPhase('reveal');
-    }
+    await insertGameEvent(room.id, currentPlayer.id, 'yo_nunca_vote', {
+      vote,
+      statement,
+    });
   };
 
-  const handleNextPlayer = () => {
-    setCurrentPlayerIndex((prev) => (prev + 1) % players.length);
+  // Host: Check if everyone voted
+  useEffect(() => {
+    if (!isHost || phase !== 'voting' || !room || !gameState) return;
+
+    const currentVotes = events.filter(
+      (e) => e.event_type === 'yo_nunca_vote' && e.payload.statement === statement
+    );
+
+    const activePlayersCount = players.filter(p => p.connected !== false).length;
+
+    if (currentVotes.length >= activePlayersCount && activePlayersCount > 0) {
+      if (currentVotes.length === 0) return;
+      // @ts-ignore
+      ;(supabase.from('game_state') as any)
+        .update({
+          data: {
+            ...gameState.data,
+            phase: 'reveal',
+            votes: currentVotes.reduce((acc, e) => ({ ...acc, [e.player_id]: e.payload.vote }), {}),
+          },
+        })
+        .eq('room_id', room.id);
+    }
+  }, [events, phase, isHost, room, statement, players, gameState]);
+
+  // Host: Fallback timer (15s) for voting phase
+  useEffect(() => {
+    if (!isHost || phase !== 'voting' || !room) return;
+
+    const timer = setTimeout(() => {
+      const latestEvents = eventsRef.current;
+      const latestGameState = gameStateRef.current;
+      if (!latestGameState) return;
+
+      const currentVotes = latestEvents.filter(
+        (e) => e.event_type === 'yo_nunca_vote' && e.payload.statement === statement
+      );
+
+      if (currentVotes.length === 0) return;
+      // @ts-ignore
+      ;(supabase.from('game_state') as any)
+        .update({
+          data: {
+            ...latestGameState.data,
+            phase: 'reveal',
+            votes: currentVotes.reduce((acc, e) => ({ ...acc, [e.player_id]: e.payload.vote }), {}),
+          },
+        })
+        .eq('room_id', room.id);
+    }, 15000);
+
+    return () => clearTimeout(timer);
+  }, [phase, isHost, room, statement]);
+
+  const handleNextPlayer = async () => {
+    if (!room || !gameState) return;
+    
+    const nextIndex = (currentPlayerIndex + 1) % players.length;
+    setCurrentPlayerIndex(nextIndex);
     setPhase('input');
     setStatement('');
     setVotes({});
+
+    // @ts-ignore
+    await (supabase.from('game_state') as any)
+      .update({
+        data: {
+          ...gameState.data,
+          phase: 'input',
+          current_player_index: nextIndex,
+          current_statement: '',
+          votes: {},
+        },
+      })
+      .eq('room_id', room.id);
   };
 
   if (!currentPlayer || !room) {
@@ -278,7 +371,7 @@ export default function YoNuncaGame() {
                 </motion.button>
               </div>
 
-              <p className="text-sm text-gray-400 mt-6">{Object.keys(votes).length} de {players.length - 1} han votado</p>
+              <p className="text-sm text-gray-400 mt-6">{events.filter((e) => e.event_type === 'yo_nunca_vote' && e.payload.statement === statement).length} de {players.filter(p => p.connected !== false).length} han votado</p>
             </div>
           )}
 

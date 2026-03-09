@@ -1,7 +1,7 @@
 // @ts-nocheck
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Timer, Scoreboard, VictoryAnimation, GameHeader } from '@/components/shared';
@@ -44,6 +44,15 @@ export default function TriviaGame() {
   const [showVictory, setShowVictory] = useState(false);
   const [finalScore, setFinalScore] = useState(0);
   const [gameFinished, setGameFinished] = useState(false);
+
+  const eventsRef = useRef(events);
+  const gameStateRef = useRef(gameState);
+
+  // Sync refs to avoid dependency chains inside timeouts
+  useEffect(() => {
+    eventsRef.current = events;
+    gameStateRef.current = gameState;
+  }, [events, gameState]);
 
   useEffect(() => {
     const player = localStorage.getItem('currentPlayer');
@@ -116,6 +125,80 @@ export default function TriviaGame() {
     setTimeUsed(0);
   }, [currentQuestion]);
 
+  // Host: Immediate advance if everyone answered
+  useEffect(() => {
+    if (!isHost || phase !== 'question' || !room || !gameState) return;
+
+    const currentQuestionEvents = events.filter(
+      (e) => e.event_type === 'answer_submitted' && e.payload.question_index === currentQuestion
+    );
+
+    const activePlayersCount = players.filter(p => p.connected !== false).length;
+
+    if (currentQuestionEvents.length >= activePlayersCount && activePlayersCount > 0) {
+      const answersMap = currentQuestionEvents.reduce((acc, e) => ({
+        ...acc,
+        [e.player_id]: {
+          player_id: e.player_id,
+          answer: e.payload.answer,
+          time_ms: e.payload.time_used * 1000,
+          correct: e.payload.correct,
+          points: e.payload.points,
+        },
+      }), {});
+
+      supabase
+        .from('game_state')
+        .update({
+          data: {
+            ...gameState.data,
+            phase: 'reveal',
+            answers: answersMap,
+          },
+        })
+        .eq('room_id', room.id);
+    }
+  }, [events, phase, isHost, room, currentQuestion, players, gameState]);
+
+  // Host: Fallback timer (16s) in case players disconnect without triggering event update
+  useEffect(() => {
+    if (!isHost || phase !== 'question' || !room) return;
+
+    const timer = setTimeout(() => {
+      const latestEvents = eventsRef.current;
+      const latestGameState = gameStateRef.current;
+      if (!latestGameState) return;
+
+      const currentQuestionEvents = latestEvents.filter(
+        (e) => e.event_type === 'answer_submitted' && e.payload.question_index === currentQuestion
+      );
+
+      const answersMap = currentQuestionEvents.reduce((acc, e) => ({
+        ...acc,
+        [e.player_id]: {
+          player_id: e.player_id,
+          answer: e.payload.answer,
+          time_ms: e.payload.time_used * 1000,
+          correct: e.payload.correct,
+          points: e.payload.points,
+        },
+      }), {});
+
+      supabase
+        .from('game_state')
+        .update({
+          data: {
+            ...latestGameState.data,
+            phase: 'reveal',
+            answers: answersMap,
+          },
+        })
+        .eq('room_id', room.id);
+    }, 16000);
+
+    return () => clearTimeout(timer);
+  }, [phase, isHost, room, currentQuestion]);
+
   // Initialize game (solo Host)
   useEffect(() => {
     if (isHost && !gameState) {
@@ -147,21 +230,12 @@ export default function TriviaGame() {
     }
   };
 
-  // Handle timer completion
+  // Handle timer completion locally
   const handleTimerComplete = async () => {
-    if (phase !== 'question' || !room || !currentPlayer) return;
+    if (phase !== 'question' || !room || !currentPlayer || answered) return;
 
-    if (!answered) {
-      soundManager.play('incorrect');
-    }
-
-    // Record answer if not submitted
-    if (!answered) {
-      await submitAnswer(-1);
-    }
-
-    // Show reveal phase
-    setPhase('reveal');
+    soundManager.play('incorrect');
+    await submitAnswer(-1);
   };
 
   // Submit answer

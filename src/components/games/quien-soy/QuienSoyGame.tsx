@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { Timer, Scoreboard, GameHeader } from '@/components/shared';
-import { useRoom, useGameState } from '@/hooks';
+import { useRoom, useGameState, useGameEvents } from '@/hooks';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
 import { insertGameEvent } from '@/lib/supabase/client';
@@ -33,6 +33,7 @@ export default function QuienSoyGame() {
 
   const { room, players } = useRoom(roomCode);
   const { gameState } = useGameState(room?.id || null);
+  const { events } = useGameEvents(room?.id || null);
   const [currentPlayer, setCurrentPlayer] = useState<any>(null);
   const [isHost, setIsHost] = useState(false);
   const [phase, setPhase] = useState<Phase>('voting');
@@ -42,6 +43,16 @@ export default function QuienSoyGame() {
   const [questionsAsked, setQuestionsAsked] = useState(0);
   const [maxQuestions] = useState(20);
   const [votes, setVotes] = useState<Record<string, string>>({});
+  const [selectedCharacter, setSelectedCharacter] = useState<string | null>(null);
+  const [isConfirmed, setIsConfirmed] = useState(false);
+
+  const eventsRef = useRef(events);
+  const gameStateRef = useRef(gameState);
+
+  useEffect(() => {
+    eventsRef.current = events;
+    gameStateRef.current = gameState;
+  }, [events, gameState]);
 
   useEffect(() => {
     const player = localStorage.getItem('currentPlayer');
@@ -82,34 +93,104 @@ export default function QuienSoyGame() {
   const currentPlayingPlayer = players[currentPlayerIndex];
   const isCurrentPlayerPlaying = currentPlayer?.id === currentPlayingPlayer?.id;
 
-  const handleVote = async (chosenCharacter: string) => {
-    if (!room || phase !== 'voting') return;
-
-    setVotes((prev) => ({
-      ...prev,
-      [currentPlayer.id]: chosenCharacter,
-    }));
-
+  const handleSelect = (chosenCharacter: string) => {
+    if (phase !== 'voting' || isConfirmed) return;
     soundManager.play('button-click');
+    setSelectedCharacter(chosenCharacter);
+  };
 
-    // If all players have voted
-    if (Object.keys(votes).length === players.length - 1) {
-      // Count votes and get most voted character
+  const handleConfirmVote = async () => {
+    if (!room || phase !== 'voting' || !selectedCharacter || isConfirmed) return;
+    
+    setIsConfirmed(true);
+    soundManager.play('chime');
+
+    await insertGameEvent(room.id, currentPlayer.id, 'vote_cast', {
+      target_player_index: currentPlayerIndex,
+      character: selectedCharacter,
+    });
+  };
+
+  // Host: Check if everyone voted
+  useEffect(() => {
+    if (!isHost || phase !== 'voting' || !room || !gameState) return;
+
+    const currentVotes = events.filter(
+      (e) => e.event_type === 'vote_cast' && e.payload.target_player_index === currentPlayerIndex
+    );
+
+    const activePlayersCount = players.filter(p => p.connected !== false).length;
+
+    if (currentVotes.length >= activePlayersCount - 1 && activePlayersCount > 1) {
+      if (currentVotes.length === 0) return;
+      
       const voteCounts: Record<string, number> = {};
-      Object.values(votes).forEach((char) => {
+      currentVotes.forEach((e) => {
+        const char = e.payload.character as string;
         voteCounts[char] = (voteCounts[char] || 0) + 1;
       });
 
       const mostVoted = Object.entries(voteCounts).sort((a, b) => b[1] - a[1])[0][0];
-      setCharacter(mostVoted);
-      setPhase('playing');
+
+      // @ts-ignore
+      ;(supabase.from('game_state') as any)
+        .update({
+          data: {
+            ...gameState.data,
+            phase: 'playing',
+            character: mostVoted,
+            votes: currentVotes.reduce((acc, e) => ({ ...acc, [e.player_id]: e.payload.character }), {}),
+          },
+        })
+        .eq('room_id', room.id);
     }
-  };
+  }, [events, phase, isHost, room, currentPlayerIndex, players, gameState]);
+
+  // Host: Fallback timer (15s) for voting phase
+  useEffect(() => {
+    if (!isHost || phase !== 'voting' || !room) return;
+
+    const timer = setTimeout(() => {
+      const latestEvents = eventsRef.current;
+      const latestGameState = gameStateRef.current;
+      if (!latestGameState) return;
+
+      const currentVotes = latestEvents.filter(
+        (e) => e.event_type === 'vote_cast' && e.payload.target_player_index === currentPlayerIndex
+      );
+
+      if (currentVotes.length === 0) return; // Need at least 1 vote to proceed
+      
+      const voteCounts: Record<string, number> = {};
+      currentVotes.forEach((e) => {
+        const char = e.payload.character as string;
+        voteCounts[char] = (voteCounts[char] || 0) + 1;
+      });
+
+      const mostVoted = Object.entries(voteCounts).sort((a, b) => b[1] - a[1])[0][0];
+
+      // @ts-ignore
+      ;(supabase.from('game_state') as any)
+        .update({
+          data: {
+            ...latestGameState.data,
+            phase: 'playing',
+            character: mostVoted,
+            votes: currentVotes.reduce((acc, e) => ({ ...acc, [e.player_id]: e.payload.character }), {}),
+          },
+        })
+        .eq('room_id', room.id);
+    }, 15000);
+
+    return () => clearTimeout(timer);
+  }, [phase, isHost, room, currentPlayerIndex]);
 
   const handleAnswerQuestion = async (answer: 'yes' | 'no' | 'sometimes') => {
-    if (!room || !isCurrentPlayerPlaying) return;
+    if (!room || !isCurrentPlayerPlaying || !gameState) return;
 
     soundManager.play('chime');
+    
+    // UI update inmediata
     setQuestionsAsked((prev) => prev + 1);
 
     await insertGameEvent(room.id, currentPlayer.id, 'question_answered', {
@@ -117,19 +198,49 @@ export default function QuienSoyGame() {
       answer,
     });
 
-    if (questionsAsked >= maxQuestions) {
-      setPhase('reveal');
-    }
+    const nextQuestionsAsked = questionsAsked + 1;
+    const nextPhase = nextQuestionsAsked >= maxQuestions ? 'reveal' : phase;
+
+    // @ts-ignore
+    await (supabase.from('game_state') as any)
+      .update({
+        data: {
+          ...gameState.data,
+          questions_asked: nextQuestionsAsked,
+          phase: nextPhase,
+        },
+      })
+      .eq('room_id', room.id);
   };
 
-  const handleNextPlayer = () => {
-    setCurrentPlayerIndex((prev) => (prev + 1) % players.length);
+  const handleNextPlayer = async () => {
+    if (!room || !gameState) return;
+    
+    // UI Update inmediata
+    const nextIndex = (currentPlayerIndex + 1) % players.length;
+    setCurrentPlayerIndex(nextIndex);
     setPhase('voting');
-    setVotes({});
-    setQuestions([]);
-    setQuestionsAsked(0);
-    setCharacter(null);
+    
+    // @ts-ignore
+    await (supabase.from('game_state') as any)
+      .update({
+        data: {
+          ...gameState.data,
+          phase: 'voting',
+          current_player_index: nextIndex,
+          votes: {},
+          questions_asked: 0,
+          character: null,
+        },
+      })
+      .eq('room_id', room.id);
   };
+  
+  // Reset local state when phase or player index changes
+  useEffect(() => {
+    setSelectedCharacter(null);
+    setIsConfirmed(false);
+  }, [phase, currentPlayerIndex]);
 
   if (!currentPlayer || !room) {
     return (
@@ -191,27 +302,51 @@ export default function QuienSoyGame() {
 
               {!isCurrentPlayerPlaying ? (
                 <div>
-                  <p className="text-gray-300 text-center mb-6">Elige un personaje para {currentPlayingPlayer?.nickname}:</p>
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                    {CHARACTERS.map((char) => (
-                      <motion.button
-                        key={char}
-                        onClick={() => handleVote(char)}
-                        disabled={!!votes[currentPlayer.id]}
-                        className={`p-3 rounded-lg border-2 font-semibold transition-all ${
-                          votes[currentPlayer.id] === char
-                            ? 'border-green-500 bg-green-500/20'
-                            : votes[currentPlayer.id]
-                              ? 'border-gray-600 opacity-50'
-                              : 'border-purple-500/30 hover:border-purple-500'
-                        }`}
-                        whileHover={{ scale: 1.05 }}
-                        whileTap={{ scale: 0.95 }}
-                      >
-                        {char}
-                      </motion.button>
-                    ))}
-                  </div>
+                  {!isConfirmed ? (
+                    <>
+                      <p className="text-gray-300 text-center mb-6">Elige un personaje para {currentPlayingPlayer?.nickname}:</p>
+                      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                        {CHARACTERS.map((char) => (
+                          <motion.button
+                            key={char}
+                            onClick={() => handleSelect(char)}
+                            className={`p-3 rounded-lg border-2 font-semibold transition-all ${
+                              selectedCharacter === char
+                                ? 'border-green-500 bg-green-500/20'
+                                : 'border-purple-500/30 hover:border-purple-500'
+                            }`}
+                            whileHover={{ scale: 1.05 }}
+                            whileTap={{ scale: 0.95 }}
+                          >
+                            {char}
+                          </motion.button>
+                        ))}
+                      </div>
+                      <p className="text-center text-sm text-gray-400 mt-4">
+                        {events.filter((e) => e.event_type === 'vote_cast' && e.payload.target_player_index === currentPlayerIndex).length} de {Math.max(0, players.filter(p => p.connected !== false).length - 1)} han votado
+                      </p>
+                      
+                      {selectedCharacter && (
+                        <motion.button
+                          initial={{ opacity: 0, y: 10 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          onClick={handleConfirmVote}
+                          className="w-full mt-6 px-6 py-3 bg-cyan-500 text-white rounded-lg hover:bg-cyan-600 font-bold"
+                        >
+                          Confirmar Elección
+                        </motion.button>
+                      )}
+                    </>
+                  ) : (
+                    <motion.div
+                      className="text-center py-8"
+                      animate={{ opacity: [0.5, 1, 0.5] }}
+                      transition={{ duration: 2, repeat: Infinity }}
+                    >
+                      <p className="text-cyan-400 text-xl font-bold">✓ Voto registrado</p>
+                      <p className="text-gray-400 mt-2">Esperando a los demás jugadores...</p>
+                    </motion.div>
+                  )}
                 </div>
               ) : (
                 <motion.div
