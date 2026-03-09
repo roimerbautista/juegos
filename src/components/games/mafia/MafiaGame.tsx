@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { Scoreboard, GameHeader } from '@/components/shared';
+import { Scoreboard, GameHeader, VictoryAnimation } from '@/components/shared';
 import { useRoom, useGameState } from '@/hooks';
+import { updateGameStats } from '@/hooks/useAchievements';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
 import { insertGameEvent } from '@/lib/supabase/client';
@@ -28,6 +29,8 @@ export default function MafiaGame() {
   const [roles, setRoles] = useState<Record<string, MafiaRole>>({});
   const [votes, setVotes] = useState<Record<string, string>>({});
   const [nightActions, setNightActions] = useState<string | null>(null);
+  const [gameFinished, setGameFinished] = useState(false);
+  const [showVictory, setShowVictory] = useState(false);
 
   useEffect(() => {
     const player = localStorage.getItem('currentPlayer');
@@ -161,39 +164,47 @@ export default function MafiaGame() {
   const allMafiaEliminated = mafiaEliminated === 2;
   const isGameStarted = Object.keys(roles).length > 0;
   const allCitizensEliminated = isGameStarted && Object.entries(roles).filter(([id, role]) => role !== 'mafia' && !eliminated.includes(id)).length === 0;
+  const isGameOver = isGameStarted && (allMafiaEliminated || allCitizensEliminated);
 
-  if (isGameStarted && (allMafiaEliminated || allCitizensEliminated)) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 flex items-center justify-center p-4">
-        <motion.div className="text-center" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-          <h2 className="text-3xl font-bold text-cyan-400 mb-4">¡Juego Terminado!</h2>
-          <p className="text-xl mb-6">{allMafiaEliminated ? '🏆 ¡El pueblo gana!' : '🕵️ ¡La mafia gana!'}</p>
-          <Scoreboard players={players} />
-          {isHost ? (
-            <motion.button
-              onClick={async () => {
-                await (supabase.from('rooms') as any)
-                  .update({ status: 'waiting', current_game: null })
-                  .eq('id', room!.id);
-                await supabase.from('game_state').delete().eq('room_id', room!.id);
-              }}
-              className="mt-6 px-6 py-3 bg-cyan-500 text-white rounded-lg hover:bg-cyan-600 font-bold"
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-            >
-              Terminar y Volver al Lobby
-            </motion.button>
-          ) : (
-            <p className="mt-6 text-gray-400 font-medium animate-pulse">Esperando al anfitrión para volver al lobby...</p>
-          )}
-        </motion.div>
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (isGameOver && !gameFinished && currentPlayer) {
+      setGameFinished(true);
+
+      const didWin = allMafiaEliminated ? roles[currentPlayer.id] !== 'mafia' : roles[currentPlayer.id] === 'mafia';
+      const totalScore = (players.find((p) => p.id === currentPlayer.id)?.score_total || 0) + (didWin ? 500 : 0);
+
+      // Update stats and show victory
+      setTimeout(() => {
+        updateGameStats(currentPlayer.id, didWin, totalScore, 'mafia');
+        setShowVictory(true);
+      }, 500);
+    }
+  }, [isGameOver, gameFinished, currentPlayer, players, roles, allMafiaEliminated]);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-purple-900 via-black to-cyan-900 p-4">
+      {/* Victory Animation */}
+      {showVictory && gameFinished && currentPlayer && (
+        <VictoryAnimation
+          playerName={players.find((p) => p.id === currentPlayer.id)?.nickname || 'Jugador'}
+          playerAvatar={players.find((p) => p.id === currentPlayer.id)?.avatar || '😊'}
+          score={players.find((p) => p.id === currentPlayer.id)?.score_total || 0}
+          position={allMafiaEliminated && roles[currentPlayer.id] !== 'mafia' || !allMafiaEliminated && roles[currentPlayer.id] === 'mafia' ? 1 : 2}
+          onComplete={async () => {
+            if (isHost && room) {
+              await (supabase.from('rooms') as any)
+                .update({ status: 'waiting', current_game: null })
+                .eq('id', room.id);
+              await supabase.from('game_state').delete().eq('room_id', room.id);
+            }
+          }}
+        />
+      )}
+
       <div className="max-w-4xl mx-auto">
+        {/* Show main game only if not showing victory */}
+        {!showVictory && (
+        <>
         {/* Header */}
         <GameHeader 
           title="🕵️ Mafia" 
@@ -428,6 +439,8 @@ export default function MafiaGame() {
               ))}
             </div>
           </motion.div>
+        )}
+        </>
         )}
       </div>
     </div>
