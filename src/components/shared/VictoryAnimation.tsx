@@ -12,28 +12,39 @@ interface VictoryAnimationProps {
   onComplete?: () => void;
 }
 
-const Confetti = ({ delay }: { delay: number }) => (
-  <motion.div
-    className="fixed pointer-events-none"
-    initial={{
-      opacity: 1,
-      x: Math.random() * window.innerWidth,
-      y: -10,
-      rotate: Math.random() * 360,
-    }}
-    animate={{
-      opacity: 0,
-      y: window.innerHeight,
-      rotate: Math.random() * 720,
-    }}
-    transition={{
-      duration: Math.random() * 2 + 2,
-      delay: delay,
-    }}
-  >
-    {['🎉', '🎊', '⭐', '🏆', '🔥', '💯', '👑'][Math.floor(Math.random() * 7)]}
-  </motion.div>
-);
+const Confetti = ({ delay, index }: { delay: number, index: number }) => {
+  // Use pseudo-random deterministic values based on index to avoid hydration/render mismatches
+  // We use a fixed width/height fallback so it works purely on server side and doesn't mismatch on first render
+  const xStart = (Math.sin(index * 10) * 0.5 + 0.5) * 1000;
+  const duration = (Math.cos(index * 5) * 0.5 + 0.5) * 2 + 2;
+  const initialRotate = (Math.sin(index * 20) * 0.5 + 0.5) * 360;
+  const targetRotate = (Math.cos(index * 15) * 0.5 + 0.5) * 720;
+  const emojis = ['🎉', '🎊', '⭐', '🏆', '🔥', '💯', '👑'];
+  const emoji = emojis[index % emojis.length];
+
+  return (
+    <motion.div
+      className="fixed pointer-events-none"
+      initial={{
+        opacity: 1,
+        x: xStart,
+        y: -10,
+        rotate: initialRotate,
+      }}
+      animate={{
+        opacity: 0,
+        y: 800, // Fixed height to avoid SSR mismatch, CSS will handle actual offscreen rendering smoothly
+        rotate: targetRotate,
+      }}
+      transition={{
+        duration: duration,
+        delay: delay,
+      }}
+    >
+      {emoji}
+    </motion.div>
+  );
+};
 
 export default function VictoryAnimation({
   playerName,
@@ -95,7 +106,7 @@ export default function VictoryAnimation({
     >
       {/* Confetti */}
       {showConfetti &&
-        Array.from({ length: 50 }).map((_, i) => <Confetti key={i} delay={i * 0.05} />)}
+        Array.from({ length: 50 }).map((_, i) => <Confetti key={i} delay={i * 0.05} index={i} />)}
 
       {/* Main Victory Container */}
       <motion.div
