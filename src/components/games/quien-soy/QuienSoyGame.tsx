@@ -123,8 +123,9 @@ export default function QuienSoyGame() {
     );
 
     const activePlayersCount = players.filter(p => p.connected !== false).length;
+    const uniqueResponders = new Set(currentVotes.map(e => e.player_id)).size;
 
-    if (currentVotes.length >= activePlayersCount - 1 && activePlayersCount > 1) {
+    if (uniqueResponders >= activePlayersCount - 1 && activePlayersCount > 1) {
       if (currentVotes.length === 0) return;
       
       const voteCounts: Record<string, number> = {};
@@ -156,7 +157,7 @@ export default function QuienSoyGame() {
     const timer = setTimeout(() => {
       const latestEvents = eventsRef.current;
       const latestGameState = gameStateRef.current;
-      if (!latestGameState) return;
+      if (!latestGameState || latestGameState.data?.phase !== 'voting') return;
 
       const currentVotes = latestEvents.filter(
         (e) => e.event_type === 'vote_cast' && e.payload.target_player_index === currentPlayerIndex

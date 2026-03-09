@@ -133,9 +133,13 @@ export default function TriviaGame() {
       (e) => e.event_type === 'answer_submitted' && e.payload.question_index === currentQuestion
     );
 
+    // Make sure we only check players who are connected and NOT the host (if host is just a spectator, though typically they play too)
     const activePlayersCount = players.filter(p => p.connected !== false).length;
 
-    if (currentQuestionEvents.length >= activePlayersCount && activePlayersCount > 0) {
+    // Deduplicate events by player_id
+    const uniqueResponders = new Set(currentQuestionEvents.map(e => e.player_id)).size;
+
+    if (uniqueResponders >= activePlayersCount && activePlayersCount > 0) {
       const answersMap = currentQuestionEvents.reduce((acc, e) => ({
         ...acc,
         [e.player_id]: {
@@ -167,7 +171,7 @@ export default function TriviaGame() {
     const timer = setTimeout(() => {
       const latestEvents = eventsRef.current;
       const latestGameState = gameStateRef.current;
-      if (!latestGameState) return;
+      if (!latestGameState || latestGameState.data?.phase !== 'question') return;
 
       const currentQuestionEvents = latestEvents.filter(
         (e) => e.event_type === 'answer_submitted' && e.payload.question_index === currentQuestion

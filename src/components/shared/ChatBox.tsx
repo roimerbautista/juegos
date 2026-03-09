@@ -32,9 +32,13 @@ export default function ChatBox({ roomId, playerId, playerNickname, isMinimized 
   useEffect(() => {
     if (!roomId) return;
 
-    getChatMessages(roomId, 50).then(setMessages);
+    let mounted = true;
 
-    const channel = supabase.channel(`chat:${roomId}`);
+    getChatMessages(roomId, 50).then((msgs) => {
+      if (mounted) setMessages(msgs);
+    });
+
+    const channel = supabase.channel(`chat_${roomId}_${Math.random().toString(36).substring(7)}`);
     channel
       .on(
         'postgres_changes',
@@ -44,14 +48,37 @@ export default function ChatBox({ roomId, playerId, playerNickname, isMinimized 
           table: 'chat_messages',
           filter: `room_id=eq.${roomId}`,
         },
-        (payload: any) => {
-          setMessages((prev) => [...prev, payload.new]);
-          if (!isOpen) setUnreadCount((c) => c + 1);
+        async (payload: any) => {
+          if (!mounted) return;
+
+          // Get player data to enrich the message
+          const { data: playerData } = await supabase
+            .from('players')
+            .select('nickname, avatar')
+            .eq('id', payload.new.player_id)
+            .single();
+
+          const enrichedMessage = {
+            ...payload.new,
+            player: playerData || { nickname: 'Unknown', avatar: '?' }
+          };
+
+          setMessages((prev) => {
+            if (prev.find(m => m.id === enrichedMessage.id)) return prev;
+            // Sorting by created_at to avoid race conditions causing out-of-order messages
+            const nextMessages = [...prev, enrichedMessage];
+            return nextMessages.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+          });
+
+          if (!isOpen) {
+            setUnreadCount((c) => c + 1);
+          }
         }
       )
       .subscribe();
 
     return () => {
+      mounted = false;
       supabase.removeChannel(channel);
     };
   }, [roomId, isOpen]);

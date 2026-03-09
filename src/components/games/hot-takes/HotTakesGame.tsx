@@ -111,8 +111,9 @@ export default function HotTakesGame() {
     );
 
     const activePlayersCount = players.filter(p => p.connected !== false).length;
+    const uniqueResponders = new Set(currentVotes.map(e => e.player_id)).size;
 
-    if (currentVotes.length >= activePlayersCount && activePlayersCount > 0) {
+    if (uniqueResponders >= activePlayersCount && activePlayersCount > 0) {
       if (currentVotes.length === 0) return;
       // @ts-ignore
       ;(supabase.from('game_state') as any)
@@ -134,7 +135,7 @@ export default function HotTakesGame() {
     const timer = setTimeout(() => {
       const latestEvents = eventsRef.current;
       const latestGameState = gameStateRef.current;
-      if (!latestGameState) return;
+      if (!latestGameState || latestGameState.data?.phase !== 'voting') return;
 
       const currentVotes = latestEvents.filter(
         (e) => e.event_type === 'hot_takes_vote' && e.payload.round === round

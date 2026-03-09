@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { Scoreboard, GameHeader, VictoryAnimation } from '@/components/shared';
-import { useRoom, useGameState } from '@/hooks';
+import { useRoom, useGameState, useGameEvents } from '@/hooks';
 import { updateGameStats } from '@/hooks/useAchievements';
 import { soundManager } from '@/lib/sounds/soundManager';
 import { supabase } from '@/lib/supabase/client';
@@ -20,6 +20,7 @@ export default function MafiaGame() {
 
   const { room, players } = useRoom(roomCode);
   const { gameState } = useGameState(room?.id || null);
+  const { events } = useGameEvents(room?.id || null);
   const [currentPlayer, setCurrentPlayer] = useState<any>(null);
   const [isHost, setIsHost] = useState(false);
   const [myRole, setMyRole] = useState<MafiaRole | null>(null);
@@ -110,21 +111,28 @@ export default function MafiaGame() {
     }
   };
 
-  const handleDayVote = (targetId: string) => {
+  const handleDayVote = async (targetId: string) => {
     if (phase !== 'vote') return;
 
-    setVotes((prev) => ({
-      ...prev,
+    const newVotes = {
+      ...votes,
       [currentPlayer.id]: targetId,
-    }));
+    };
 
+    setVotes(newVotes);
     soundManager.play('button-click');
 
+    // Sync vote with game state
+    await insertGameEvent(room?.id || '', currentPlayer.id, 'mafia_vote', {
+      targetId,
+      round
+    });
+
     // Si todos han votado
-    if (Object.keys(votes).length === players.length - eliminated.length - 1) {
+    if (Object.keys(newVotes).length === players.length - eliminated.length) {
       // Contar votos y eliminar al más votado
       const voteCounts: Record<string, number> = {};
-      Object.values(votes).forEach((vote) => {
+      Object.values(newVotes).forEach((vote) => {
         voteCounts[vote] = (voteCounts[vote] || 0) + 1;
       });
 
@@ -138,18 +146,82 @@ export default function MafiaGame() {
     }
   };
 
-  const handleNextPhase = () => {
+  const handleNextPhase = async () => {
+    if (!room || !gameState) return;
+
+    let nextPhase = phase;
+    let nextRound = round;
+    let nextVotes = votes;
+    let nextNightActions = nightActions;
+
     if (phase === 'night') {
-      setPhase('day');
+      nextPhase = 'day';
     } else if (phase === 'day') {
-      setPhase('vote');
+      nextPhase = 'vote';
     } else if (phase === 'reveal') {
-      setRound((prev) => prev + 1);
-      setVotes({});
-      setNightActions(null);
-      setPhase('night');
+      nextRound = round + 1;
+      nextVotes = {};
+      nextNightActions = null;
+      nextPhase = 'night';
     }
+
+    setPhase(nextPhase);
+    setRound(nextRound);
+    setVotes(nextVotes);
+    setNightActions(nextNightActions);
+
+    // Sync phase change with game state
+    // @ts-ignore
+    await supabase.from('game_state').update({
+      data: {
+        ...gameState.data,
+        phase: nextPhase,
+        round: nextRound,
+        votes: nextVotes,
+      }
+    }).eq('room_id', room.id);
   };
+
+  // Host: Check if everyone voted
+  useEffect(() => {
+    if (!isHost || phase !== 'vote' || !room || !gameState) return;
+
+    const currentVotes = events.filter(
+      (e) => e.event_type === 'mafia_vote' && e.payload.round === round
+    );
+
+    const aliveCount = players.length - eliminated.length;
+    const uniqueResponders = new Set(currentVotes.map(e => e.player_id)).size;
+
+    if (uniqueResponders >= aliveCount && aliveCount > 0) {
+      if (currentVotes.length === 0) return;
+
+      const voteCounts: Record<string, number> = {};
+      currentVotes.forEach((e) => {
+        const targetId = e.payload.targetId as string;
+        voteCounts[targetId] = (voteCounts[targetId] || 0) + 1;
+      });
+
+      const maxVotes = Math.max(...Object.values(voteCounts));
+      const mostVoted = Object.entries(voteCounts).find(([_, count]) => count === maxVotes)?.[0];
+
+      if (mostVoted && !eliminated.includes(mostVoted)) {
+        const nextEliminated = [...eliminated, mostVoted];
+        setEliminated(nextEliminated);
+        setPhase('reveal');
+
+        // @ts-ignore
+        supabase.from('game_state').update({
+          data: {
+            ...gameState.data,
+            phase: 'reveal',
+            eliminated: nextEliminated,
+            votes: currentVotes.reduce((acc, e) => ({ ...acc, [e.player_id]: e.payload.targetId }), {}),
+          },
+        }).eq('room_id', room.id);
+      }
+    }
+  }, [events, phase, isHost, room, round, players, eliminated, gameState]);
 
   if (!currentPlayer || !room) {
     return (
